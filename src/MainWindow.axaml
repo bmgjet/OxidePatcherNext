@@ -1,0 +1,154 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Oxide.Patcher.MainWindow"
+        Title="Oxide Patcher"
+        Width="1440"
+        Height="900"
+        MinWidth="960"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <Menu Grid.Row="0">
+      <MenuItem Header="_File">
+        <MenuItem Header="_Open Project..." Click="OpenProject_Click" />
+        <MenuItem Header="_Save" Click="Save_Click" />
+        <MenuItem Header="Save _As..." Click="SaveAs_Click" />
+        <Separator />
+        <MenuItem Header="E_xit" Click="Exit_Click" />
+      </MenuItem>
+      <MenuItem Header="_Project">
+        <MenuItem Header="Change _Server Folder..." Click="ChangeServerFolder_Click" />
+        <MenuItem Header="_Add Assembly..." Click="AddAssembly_Click" />
+        <MenuItem Header="New _Hook..." Click="AddHook_Click" />
+        <Separator />
+        <MenuItem Header="Update Rust _Server..." Click="UpdateServer_Click" />
+        <Separator />
+        <MenuItem Header="_Verify Project" Click="Verify_Click" />
+        <MenuItem Header="_Generate Docs..." Click="GenerateDocs_Click" />
+        <MenuItem Header="P_atch" Click="Patch_Click" />
+      </MenuItem>
+      <MenuItem Header="_Tools">
+        <MenuItem Header="Browse _Assemblies..." Click="BrowseTypes_Click" />
+        <MenuItem Header="Search _Hooks..." Click="SearchHooks_Click" />
+        <MenuItem Header="Find _Method..." Click="FindMethod_Click" />
+      </MenuItem>
+      <MenuItem Header="_Help">
+        <MenuItem Header="_About" Click="About_Click" />
+      </MenuItem>
+    </Menu>
+
+    <Border Grid.Row="1"
+            Background="{DynamicResource ToolbarBackground}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="0,1,0,1"
+            Padding="8,6">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBox x:Name="SearchBox"
+                 HorizontalAlignment="Stretch"
+                 Watermark="Search hooks by name, type, signature, category..." />
+        <CheckBox x:Name="FlaggedOnlyCheck"
+                  Grid.Column="1"
+                  Content="Flagged only"
+                  Margin="12,0,0,0"
+                  VerticalAlignment="Center"
+                  Foreground="{DynamicResource MutedText}" />
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="2" ColumnDefinitions="340,4,*">
+      <Border Grid.Column="0"
+              Background="{DynamicResource PanelBackground}"
+              BorderBrush="{DynamicResource BorderBrush}"
+              BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="Auto,*">
+          <StackPanel Margin="12,10,12,6">
+            <TextBlock x:Name="ProjectTitle"
+                       Text="No project"
+                       FontSize="14"
+                       FontWeight="SemiBold"
+                       Foreground="#E7E9ED"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ProjectSubtitle"
+                       Text="Open a project to begin."
+                       FontSize="11"
+                       Foreground="{DynamicResource SubtleText}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <TreeView x:Name="ObjectTree"
+                    Grid.Row="1"
+                    Margin="4"
+                    SelectionMode="Single" />
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="1"
+                    Width="4"
+                    ResizeDirection="Columns"
+                    Background="{DynamicResource BorderBrush}" />
+
+      <Grid Grid.Column="2" RowDefinitions="*,4,190">
+        <TabControl x:Name="EditorTabs"
+                    Grid.Row="0"
+                    Classes="editorTabs">
+          <TabControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+          </TabControl.ItemsPanel>
+          <TabItem Header="Welcome">
+            <Grid Margin="24">
+              <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6">
+                <TextBlock Text="Oxide Patcher"
+                           FontSize="26"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Center"
+                           Foreground="#E7E9ED" />
+                <TextBlock Text="Open a .opj project, or use Project &gt; Change Server Folder."
+                           Foreground="{DynamicResource MutedText}"
+                           HorizontalAlignment="Center" />
+              </StackPanel>
+            </Grid>
+          </TabItem>
+        </TabControl>
+
+        <GridSplitter Grid.Row="1"
+                      Height="4"
+                      ResizeDirection="Rows"
+                      Background="{DynamicResource BorderBrush}" />
+
+        <TabControl Grid.Row="2">
+          <TabItem Header="Flagged Items">
+            <ListBox x:Name="FlaggedList" Margin="4" />
+          </TabItem>
+          <TabItem Header="Patch Log">
+            <ListBox x:Name="LogList"
+                     Margin="4"
+                     FontFamily="{DynamicResource MonoFont}"
+                     FontSize="12" />
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+
+    <Border Grid.Row="3"
+            Background="{DynamicResource ToolbarBackground}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="0,1,0,0"
+            Padding="10,5">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="StatusText"
+                   Text="Ready"
+                   Foreground="{DynamicResource MutedText}"
+                   FontSize="12"
+                   VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis" />
+        <ProgressBar x:Name="BusyBar"
+                     Grid.Column="1"
+                     Width="140"
+                     IsIndeterminate="True"
+                     IsVisible="False"
+                     VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

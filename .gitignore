@@ -1,0 +1,14 @@
+bin/
+obj/
+publish/
+artifacts/
+TestResults/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.log
+log.txt
+Thumbs.db
+.DS_Store

@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Oxide.Patcher.Ui.NewProjectWindow"
+        Title="Create Project"
+        Width="640"
+        Height="330"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <Border Background="{DynamicResource PanelBackground}"
+          BorderBrush="{DynamicResource BorderBrush}"
+          BorderThickness="1"
+          Padding="22">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+      <TextBlock Text="Create a project"
+                 FontSize="20"
+                 FontWeight="SemiBold"
+                 Foreground="#E7E9ED" />
+      <TextBlock Grid.Row="1"
+                 Margin="0,4,0,18"
+                 Text="Point the project at a Rust server's managed assembly folder."
+                 Foreground="{DynamicResource MutedText}" />
+
+      <Grid Grid.Row="2" RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="120,*,Auto" RowSpacing="10">
+        <TextBlock Grid.Row="0" Grid.Column="0"
+                   VerticalAlignment="Center"
+                   Text="Project name"
+                   Foreground="{DynamicResource MutedText}" />
+        <TextBox x:Name="NameBox"
+                 Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="2"
+                 Text="Untitled Oxide Project" />
+
+        <TextBlock Grid.Row="1" Grid.Column="0"
+                   VerticalAlignment="Center"
+                   Text="Server folder"
+                   Foreground="{DynamicResource MutedText}" />
+        <TextBox x:Name="TargetFolderBox"
+                 Grid.Row="1" Grid.Column="1" />
+        <Button Grid.Row="1" Grid.Column="2"
+                Margin="8,0,0,0"
+                Content="Browse..."
+                Click="BrowseFolder_Click" />
+
+        <TextBlock Grid.Row="2" Grid.Column="0"
+                   VerticalAlignment="Center"
+                   Text="Project file"
+                   Foreground="{DynamicResource MutedText}" />
+        <TextBox x:Name="ProjectFileBox"
+                 Grid.Row="2" Grid.Column="1" />
+        <Button Grid.Row="2" Grid.Column="2"
+                Margin="8,0,0,0"
+                Content="Browse..."
+                Click="BrowseProjectFile_Click" />
+      </Grid>
+
+      <TextBlock x:Name="ValidationText"
+                 Grid.Row="3"
+                 Margin="0,12,0,0"
+                 Foreground="{DynamicResource ErrorBrush}"
+                 TextWrapping="Wrap" />
+
+      <StackPanel Grid.Row="4"
+                  Margin="0,20,0,0"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  Spacing="8">
+        <Button Content="Cancel"
+                Click="Cancel_Click" />
+        <Button Classes="primary"
+                Content="Create project"
+                Click="Create_Click" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>

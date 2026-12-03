@@ -1,0 +1,41 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Oxide.Patcher.Ui.MessageDialog"
+        Title="Oxide Patcher"
+        Width="500"
+        SizeToContent="Height"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner">
+  <Border Background="{DynamicResource PanelBackground}"
+          BorderBrush="{DynamicResource BorderBrush}"
+          BorderThickness="1"
+          Padding="22">
+    <Grid RowDefinitions="Auto,Auto,Auto">
+      <TextBlock x:Name="TitleText"
+                 FontSize="18"
+                 FontWeight="SemiBold"
+                 Foreground="#E7E9ED" />
+      <TextBlock x:Name="MessageText"
+                 Grid.Row="1"
+                 Margin="0,12,0,0"
+                 Foreground="#C7CBD2"
+                 TextWrapping="Wrap"
+                 MaxWidth="620" />
+      <StackPanel Grid.Row="2"
+                  Margin="0,22,0,0"
+                  Orientation="Horizontal"
+                  HorizontalAlignment="Right"
+                  Spacing="8">
+        <Button x:Name="CancelButton"
+                Content="Cancel"
+                IsVisible="False"
+                Click="CancelButton_Click" />
+        <Button x:Name="OkButton"
+                Classes="primary"
+                Content="OK"
+                Click="OkButton_Click" />
+      </StackPanel>
+    </Grid>
+  </Border>
+</Window>
