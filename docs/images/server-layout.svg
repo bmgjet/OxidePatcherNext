@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="460" viewBox="0 0 1100 460" role="img" aria-labelledby="title desc">
+  <title id="title">Rust server folder layout</title>
+  <desc id="desc">A typical Rust dedicated server folder and the Managed folder used by Oxide Patcher.</desc>
+  <defs>
+    <linearGradient id="sl-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0d10"/>
+      <stop offset="1" stop-color="#111720"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="460" fill="url(#sl-bg)"/>
+  <text x="48" y="52" fill="#f4f6fa" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700">Where the patcher writes</text>
+  <text x="48" y="82" fill="#9ca6b4" font-family="Segoe UI, Arial, sans-serif" font-size="15">You can select the server root, RustDedicated_Data, or the Managed folder itself.</text>
+
+  <rect x="48" y="112" width="620" height="300" rx="14" fill="#0e131a" stroke="#263242"/>
+  <g font-family="Consolas, monospace" font-size="15" fill="#c0c9d6">
+    <text x="76" y="154" fill="#e8edf5">C:\RustServer\</text>
+    <text x="76" y="184">|-- RustDedicated.exe</text>
+    <text x="76" y="214">|-- steamapps\</text>
+    <text x="76" y="244">|-- RustDedicated_Data\</text>
+    <text x="76" y="274">|   |-- Managed\</text>
+    <text x="76" y="304" fill="#7aa7ff">|   |   |-- Assembly-CSharp.dll</text>
+    <text x="76" y="330" fill="#9ca6b4">|   |   |-- Assembly-CSharp_Original.dll</text>
+    <text x="76" y="356" fill="#9ca6b4">|   |   |-- Facepunch.*.dll</text>
+    <text x="76" y="382" fill="#e8c76a">|   |   |-- Oxide.Core.dll</text>
+    <text x="76" y="408" fill="#9ca6b4">|   |   '-- ... other assemblies ...</text>
+  </g>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <rect x="708" y="126" width="344" height="76" rx="12" fill="#121821" stroke="#2a3545"/>
+    <text x="730" y="156" fill="#f4f6fa" font-size="15" font-weight="700">Patched DLLs</text>
+    <text x="730" y="180" fill="#aeb6c2" font-size="13">The normal .dll files are written in place.</text>
+
+    <rect x="708" y="216" width="344" height="76" rx="12" fill="#121821" stroke="#2a3545"/>
+    <text x="730" y="246" fill="#f4f6fa" font-size="15" font-weight="700">Pristine backups</text>
+    <text x="730" y="270" fill="#aeb6c2" font-size="13">Created as *_Original.dll on the first patch.</text>
+
+    <rect x="708" y="306" width="344" height="76" rx="12" fill="#121821" stroke="#2a3545"/>
+    <text x="730" y="336" fill="#f4f6fa" font-size="15" font-weight="700">Oxide runtime</text>
+    <text x="730" y="360" fill="#aeb6c2" font-size="13">Oxide.Core.dll and friends are added if missing.</text>
+
+    <text x="708" y="418" fill="#7f8a99" font-size="12">After a SteamCMD update, remove stale *_Original.dll files.</text>
+  </g>
+</svg>

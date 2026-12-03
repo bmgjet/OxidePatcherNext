@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="420" viewBox="0 0 1100 420" role="img" aria-labelledby="title desc">
+  <title id="title">How the in-place patch model works</title>
+  <desc id="desc">The first patch creates an _Original backup and writes the live DLL; later patches read the backup and regenerate the live DLL.</desc>
+  <defs>
+    <linearGradient id="pm-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0d10"/>
+      <stop offset="1" stop-color="#111720"/>
+    </linearGradient>
+  </defs>
+  <rect width="1100" height="420" fill="url(#pm-bg)"/>
+  <text x="48" y="50" fill="#f4f6fa" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="700">Safe re-patching, explained</text>
+  <text x="48" y="80" fill="#9ca6b4" font-family="Segoe UI, Arial, sans-serif" font-size="15">The patcher always rebuilds the live DLL from the pristine backup, not from last run's output.</text>
+
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <rect x="48" y="112" width="304" height="130" rx="14" fill="#121821" stroke="#2a3545"/>
+    <text x="72" y="146" fill="#7aa7ff" font-size="13" font-weight="700">FIRST PATCH</text>
+    <text x="72" y="180" fill="#f4f6fa" font-size="16" font-weight="700">Assembly-CSharp.dll</text>
+    <text x="72" y="206" fill="#aeb6c2" font-size="13">Vanilla assembly is copied to</text>
+    <text x="72" y="226" fill="#aeb6c2" font-size="13">Assembly-CSharp_Original.dll.</text>
+
+    <rect x="398" y="112" width="304" height="130" rx="14" fill="#121821" stroke="#2a3545"/>
+    <text x="422" y="146" fill="#34d399" font-size="13" font-weight="700">WRITE LIVE</text>
+    <text x="422" y="180" fill="#f4f6fa" font-size="16" font-weight="700">Assembly-CSharp.dll</text>
+    <text x="422" y="206" fill="#aeb6c2" font-size="13">Patched output replaces the</text>
+    <text x="422" y="226" fill="#aeb6c2" font-size="13">live file in the Managed folder.</text>
+
+    <rect x="748" y="112" width="304" height="130" rx="14" fill="#121821" stroke="#2a3545"/>
+    <text x="772" y="146" fill="#e8c76a" font-size="13" font-weight="700">KEEP BACKUP</text>
+    <text x="772" y="180" fill="#f4f6fa" font-size="16" font-weight="700">Assembly-CSharp_Original.dll</text>
+    <text x="772" y="206" fill="#aeb6c2" font-size="13">This stays pristine and is used</text>
+    <text x="772" y="226" fill="#aeb6c2" font-size="13">again on every future patch.</text>
+
+    <rect x="48" y="278" width="1004" height="102" rx="14" fill="#101720" stroke="#3a2d20"/>
+    <text x="72" y="312" fill="#f0a64b" font-size="13" font-weight="700">AFTER A RUST UPDATE</text>
+    <text x="72" y="340" fill="#e8edf5" font-size="16" font-weight="700">Delete stale *_Original.dll files before verifying or patching.</text>
+    <text x="72" y="364" fill="#aeb6c2" font-size="13">SteamCMD may replace the live DLLs while leaving old backups behind. If the backup is stale, the patcher can rebuild from the wrong assembly.</text>
+  </g>
+
+  <g fill="none" stroke="#4c8dff" stroke-width="3" stroke-linecap="round">
+    <path d="M352 177h26"/>
+    <path d="M702 177h26"/>
+    <path d="M398 244v18h-80"/>
+  </g>
+  <g fill="#7aa7ff">
+    <path d="M378 177l-8 -5v10z"/>
+    <path d="M728 177l-8 -5v10z"/>
+  </g>
+</svg>
