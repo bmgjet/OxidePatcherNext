@@ -6,11 +6,11 @@
 
 [Download the latest release](https://github.com/bmgjet/OxidePatcherNext/releases/latest) · [Open the repository](https://github.com/bmgjet/OxidePatcherNext) · [Report an issue](https://github.com/bmgjet/OxidePatcherNext/issues)
 
-Oxide Patcher is a standalone Windows desktop tool for inspecting, hooking, verifying, and patching Rust server assemblies. It is a rebuilt Avalonia edition of the Oxide Patcher, targeting modern .NET and a clean, self-contained single-file executable.
+Oxide Patcher is a standalone Windows desktop tool for inspecting, hooking, verifying, and patching Rust server assemblies. It is a rebuilt Avalonia edition of the Oxide Patcher, targeting .NET 11 and supporting both the legacy Unity server layout and Ferrite, with a clean, self-contained single-file executable.
 
 The patcher is for server owners, plugin developers, and anyone who needs to understand why a Rust hook stopped working after a game update.
 
-> **Important:** always stop the Rust server before patching. Patch a test server first, and keep a backup of `RustDedicated_Data\Managed`.
+> **Important:** always stop the Rust server before patching. Patch a test server first, and keep a backup of the folder that contains the game DLLs: `RustDedicated_Data\Managed` for legacy Rust, or `bin` for Ferrite.
 
 ---
 
@@ -25,9 +25,9 @@ The patcher is for server owners, plugin developers, and anyone who needs to und
 | Preview hooks | Inspect `IL Before`, `IL After`, `C# Before`, and `C# After`. |
 | Find changed methods | Locate a method that moved or changed after a Rust update. |
 | Verify projects | Detect hooks and modifiers whose targets no longer match. |
-| Patch in place | Write patched DLLs directly into `RustDedicated_Data\Managed`. |
+| Patch in place | Write patched DLLs directly into `RustDedicated_Data\Managed` (legacy) or `bin` (Ferrite). |
 | Keep backups | Creates pristine `*_Original.dll` backups on the first patch. |
-| Install runtime files | Adds missing Oxide runtime DLLs without overwriting existing ones. |
+| Install runtime files | Adds missing Oxide runtime DLLs to the managed folder or Ferrite `oxide\.oxide` layout without overwriting existing ones. |
 | Repair or flag hooks | Fix, disable, or flag broken hooks so the patch can continue safely. |
 | Update Rust with SteamCMD | Download or validate the Rust dedicated server from inside the app. |
 | Generate docs | Export a machine-readable documentation file from the project. |
@@ -69,7 +69,7 @@ This is the fast path when you already have a Rust server and an Oxide `.opj` pr
 1. **Stop the Rust server.** Do not patch while it is running.
 2. **Download and launch `OxidePatcher.exe`.** It is self-contained; no separate .NET runtime is required.
 3. **Open your `.opj` project.** Use a recent project or `File > Open Project...`.
-4. **Point the project at the server's managed folder.** If the project has no valid target, choose the server root, `RustDedicated_Data`, or `Managed` when prompted.
+4. **Point the project at the server's assembly folder.** If the project has no valid target, choose the server root, `RustDedicated_Data`, or `Managed` for legacy Rust, or `bin` for Ferrite.
 5. **Review Flagged Items.** Open `Project > Verify Project` to check every hook against the current DLLs.
 6. **Repair any changed targets.** Use `Tools > Find Method...` and `Tools > Browse Assemblies...` to compare signatures. Create a new hook if a signature changed.
 7. **Patch.** Run `Project > Patch`. The live DLLs are written in place and backups are created automatically.
@@ -85,13 +85,14 @@ This is the fast path when you already have a Rust server and an Oxide `.opj` pr
 | --- | --- |
 | Windows | Windows 10 or Windows 11, x64. |
 | Rust dedicated server | A local server install is easiest. A hosted server can be patched locally and uploaded. |
+| Server layout | Legacy Rust uses `RustDedicated_Data\Managed`; Ferrite uses `bin` for game assemblies and `oxide\.oxide` for Oxide runtime files. |
 | Project file | An existing `.opj`, or create a new project with `New project`. |
-| Permissions | Write access to the server's `RustDedicated_Data\Managed` folder. |
+| Permissions | Write access to the server's assembly folder and, for Ferrite, the `oxide\.oxide` runtime folder. |
 | Disk space | Allow several hundred MB for the patcher and working files, plus the normal Rust server footprint. |
 | Optional | dnSpy or ILSpy for manual assembly inspection. |
 | Optional | SteamCMD for installing or updating the server. The app can download SteamCMD for you. |
 
-The release executable is built with `SelfContained=true` and `PublishSingleFile=true`. You do **not** need to install the .NET 10 runtime to run the release.
+The release executable is built with `SelfContained=true` and `PublishSingleFile=true`. You do **not** need to install the .NET 11 runtime to run the release.
 
 ---
 
@@ -118,7 +119,7 @@ Recent projects and recent server folders are stored there. If the settings file
 | Term | Meaning |
 | --- | --- |
 | `.opj` | An Oxide project file. It is JSON and records the server target, assemblies, hooks, modifiers, and fields. |
-| Managed folder | The folder containing the game's .NET assemblies, usually `RustDedicated_Data\Managed`. |
+| Managed folder | The folder containing the game's .NET assemblies: `RustDedicated_Data\Managed` for legacy Rust, or `bin` for Ferrite. |
 | Assembly | A `.dll` or `.exe` that contains compiled .NET types and methods. |
 | Type | A class or struct inside an assembly, such as `BasePlayer`. |
 | Method | A function on a type, such as `Hurt`. |
@@ -129,7 +130,7 @@ Recent projects and recent server folders are stored there. If the settings file
 | Verify | Compare the project against the current assemblies without writing any DLLs. |
 | Patch | Rebuild the live DLLs from the pristine backups and apply all valid hooks and modifiers. |
 | `*_Original.dll` | The pristine backup created by the patcher. It is used as the input for every later patch. |
-| Oxide runtime | `Oxide.Core.dll`, `Oxide.Common.dll`, and related runtime assemblies. |
+| Oxide runtime | `Oxide.Core.dll`, `Oxide.Common.dll`, `Oxide.Ferrite.dll`, and related runtime assemblies. |
 
 ---
 
@@ -173,9 +174,9 @@ The status bar at the bottom tells you what just happened. The progress bar appe
 
 ## Set up a Rust server
 
-### Option A: Use an existing server
+### Option A: Use an existing legacy Rust server
 
-If you already have a Rust dedicated server, stop it and locate the `Managed` folder:
+If you already have a legacy Rust dedicated server, stop it and locate the `Managed` folder:
 
 ```text
 C:\RustServer\RustDedicated_Data\Managed
@@ -189,7 +190,20 @@ The patcher accepts any of these three selections and normalizes them:
 
 The folder must contain the assemblies you want to patch, normally `Assembly-CSharp.dll`.
 
-### Option B: Install Rust with SteamCMD manually
+### Option A2: Use an existing Ferrite server
+
+Ferrite keeps game assemblies and the .NET runtime under `bin`, separate from the Oxide runtime folder. For a Ferrite installation rooted at `C:\FerriteServer`:
+
+```text
+C:\FerriteServer\bin                                  <- project target and patched DLLs
+C:\FerriteServer\bin\win-x64\shared\Microsoft.NETCore.App\11.0.0
+C:\FerriteServer\oxide\.oxide                         <- Oxide runtime DLLs
+C:\FerriteServer\bin\Oxide.Rust.Bootstrap.dll         <- bootstrap
+```
+
+Select `C:\FerriteServer\bin` as the server folder, or point an existing Ferrite `.opj` project at it. The patcher detects the Ferrite layout from the parent server folder and installs missing runtime files into `oxide\.oxide`, with the bootstrap in `bin`. Use the server's normal installer or updater to refresh Ferrite itself; the built-in SteamCMD dialog is intended for the legacy `RustDedicated_Data\Managed` layout.
+
+### Option B: Install legacy Rust with SteamCMD manually
 
 A typical SteamCMD command is:
 
@@ -199,25 +213,25 @@ steamcmd +force_install_dir C:\RustServer +login anonymous +app_update 258550 va
 
 Use `validate` after an update if you need SteamCMD to restore missing or damaged server files.
 
-### Option C: Update Rust from inside the app
+### Option C: Update legacy Rust from inside the app
 
-Open a project first, then choose `Project > Update Rust Server...`.
+Open a project first, then choose `Project > Update Rust Server...`. The built-in updater targets the legacy SteamCMD layout; update Ferrite with its own installer or update flow.
 
 ![Update Rust Server dialog](docs/images/steamcmd.png)
 
 The dialog lets you choose:
 
 - **Server install folder** — where the dedicated server is installed.
-- **Branch** — `public`, `staging`, or `aux01`.
+- **Branch** — `public` for the default branch, or type any Steam beta branch such as `staging`, `aux01`, or a custom pre-release branch.
 - **SteamCMD path** — the app searches common locations and can download SteamCMD when it is missing.
 - **Switch the open project to the updated managed folder when finished** — updates the project to the new `Managed` folder automatically.
 
-The app runs SteamCMD with the same update arguments shown in the dialog. Use the **public** branch unless you specifically need staging or aux01.
+The app runs SteamCMD with the same update arguments shown in the dialog. Leave the branch as `public` unless you specifically need a beta branch; typed branch names are passed to SteamCMD with `-beta`.
 
 ### Before you patch
 
 - Stop the Rust server completely.
-- Keep a copy of the whole `Managed` folder if this is your first patch.
+- Keep a copy of the whole assembly folder (`Managed` or Ferrite `bin`) if this is your first patch.
 - Do not patch a live server while players are connected.
 - If you are using a hosted server, patch a local copy and upload the changed files while the hosted server is stopped.
 
@@ -227,12 +241,14 @@ The app runs SteamCMD with the same update arguments shown in the dialog. Use th
 
 ![Rust server folder layout](docs/images/server-layout.svg)
 
-There is no separate output folder. The patcher writes directly into the project's managed folder:
+There is no separate output folder. The patcher writes directly into the project's assembly folder:
 
-- `Assembly-CSharp.dll` becomes the patched live assembly.
-- `Assembly-CSharp_Original.dll` is the pristine backup.
-- `Facepunch.*.dll`, `Rust.Clans.Local.dll`, and other assemblies are handled the same way when they are part of the project.
-- Missing Oxide runtime files are copied into the same folder.
+| Layout | Project target | Patched DLLs and backups | Oxide runtime files |
+| --- | --- | --- | --- |
+| Legacy Rust | `RustDedicated_Data\Managed` | Same folder | Same folder |
+| Ferrite | `bin` | Same folder | `oxide\.oxide`, plus `Oxide.Rust.Bootstrap.dll` in `bin` |
+
+In both layouts, `Assembly-CSharp.dll` becomes the patched live assembly and `Assembly-CSharp_Original.dll` is the pristine backup. `Facepunch.*.dll`, `Rust.Clans.Local.dll`, and other assemblies are handled the same way when they are part of the project.
 
 ### The re-patch model
 
@@ -254,7 +270,7 @@ SteamCMD can replace the live DLLs while leaving old `_Original.dll` files behin
 After a Rust server update, before verifying or patching:
 
 1. Stop the server.
-2. Find the managed folder.
+2. Find the assembly folder (`Managed` or Ferrite `bin`).
 3. Delete the stale `*_Original.dll` files.
 4. Run `Project > Verify Project`.
 5. Patch normally.
@@ -267,7 +283,7 @@ The patcher will recreate backups from the newly installed vanilla DLLs.
 
 1. Launch `OxidePatcher.exe`.
 2. Select a recent project and choose **Open selected**, or choose `File > Open Project...`.
-3. If the project target is missing or invalid, select the server folder when prompted.
+3. If the project target is missing or invalid, select the assembly folder when prompted: `Managed` for legacy Rust or `bin` for Ferrite.
 4. Wait for the project tree to load.
 5. Open `Project > Verify Project`.
 
@@ -284,7 +300,7 @@ A successful open looks like this:
 The target folder is probably wrong or does not contain the expected DLLs.
 
 1. Choose `Project > Change Server Folder...`.
-2. Select the server root, `RustDedicated_Data`, or `Managed`.
+2. Select the server root, `RustDedicated_Data`, `Managed` for legacy Rust, or `bin` for Ferrite.
 3. Save the project.
 4. Reopen or verify it.
 
@@ -298,19 +314,19 @@ Use this when you do not have an existing `.opj` project.
 
 1. Launch the patcher and choose **New project**.
 2. Enter a project name.
-3. Set **Server folder** to the managed folder or the server root.
+3. Set **Server folder** to the assembly folder (`Managed` or Ferrite `bin`) or the server root.
 4. Set **Project file** to the `.opj` path you want to create.
 5. Choose **Create project**.
 6. After the main window opens, choose `Project > Add Assembly...`.
-7. Select `Assembly-CSharp.dll` from the managed folder.
+7. Select `Assembly-CSharp.dll` from the assembly folder.
 8. Add other assemblies only if you need to patch them, for example `Facepunch.Network.dll`, `Facepunch.Rcon.dll`, or `Rust.Clans.Local.dll`.
 9. Save the project.
 
 A new project starts with no hooks. Existing Rust projects already contain a large hook set, so an existing `.opj` is usually the easier starting point.
 
-### Add an assembly that is outside the managed folder
+### Add an assembly that is outside the assembly folder
 
-The app asks whether to copy the selected DLL into the project's managed folder. Choose **Yes** if the assembly must live next to the other game assemblies. Choose **No** if you intentionally keep it elsewhere and understand that the project target must still be valid.
+The app asks whether to copy the selected DLL into the project's assembly folder. Choose **Yes** if the assembly must live next to the other game assemblies. Choose **No** if you intentionally keep it elsewhere and understand that the project target must still be valid.
 
 ---
 
@@ -391,18 +407,26 @@ The editor opens when you select a hook in the tree. The **Details** tab contain
 | Oxide hook name | The hook name plugins see. |
 | Description | Human-readable notes. |
 | Category | Tree grouping and search metadata. |
+| Flag reason | Why the hook is marked invalid or disabled. |
+
+The **Hook** tab contains:
+
+![Hook editor - Hook tab](docs/images/hook-target.png)
+
+| Field | Purpose |
+| --- | --- |
 | Target type | The class that owns the target method. Editable when the method still exists but the type path changed. |
-| Target assembly | Read-only; the assembly that contains the target. |
-| Signature | Read-only; the current hook signature. |
-| Injection index | Where the call is inserted in the method. |
+| Signature | Read-only current hook signature. Use the **Find** button to search for and select a method; this updates the target type and signature. |
+| Injection index | Where the call is inserted in the method. Indices are zero-based. |
 | Return behavior | For `Simple` hooks: continue or return a value. |
 | Argument behavior | For `Simple` hooks: how arguments are passed. |
 | Argument string | Optional argument expression or name. |
 | Remove count | For `Modify` hooks. |
 | Argument override | For `Modify` hooks. |
 | Instructions JSON | For `Modify` hooks. |
-| Flag reason | Why the hook is marked invalid or disabled. |
-| Flagged | Manual switch. |
+| Flagged | Manual switch in the action row below the editor. |
+
+The target assembly is shown in the editor header.
 
 Buttons:
 
@@ -415,11 +439,13 @@ Buttons:
 
 The editor also contains:
 
-- **IL Before** — the target method's IL before patching.
-- **IL After** — the IL after the hook is applied.
+- **IL Before** — the target method's IL before patching. Line numbers start at `0`.
+- **IL After** — the IL after the hook is applied. Line numbers start at `0`.
 - **C# Before** — decompiled source before patching.
 - **C# After** — decompiled source after patching.
 - **Docs Placement** — documentation placement data for generated docs.
+
+IL previews are built when you open an IL tab. C# source is decompiled only when you open a C# tab, so opening the hook or its IL does not wait for the decompiler.
 
 The previews are generated on demand. The `C# After` tab highlights the injected `CallHook` line so you can confirm that the patch is being applied where you expect.
 
@@ -474,20 +500,21 @@ Compare these parts:
 - Return type
 - Whether the method still exists at all
 
-### Step 4A: The signature is unchanged, but the type moved
+### Step 4A: The method moved or its signature changed
 
-The hook editor's **Signature** field is read-only, but **Target type** is editable.
+The **Signature** field is read-only, but the **Find** button opens **Find Method** and updates both **Target type** and **Signature** when you select a method.
 
-1. Open the hook.
-2. Change **Target type** to the new declaring type.
-3. Choose **Save**.
-4. Run `Project > Verify Project`.
+1. Open the hook and switch to the **Hook** tab.
+2. Choose the **Find** button next to **Signature**.
+3. Search for the method and select the current result.
+4. Choose **Save**.
+5. Run `Project > Verify Project`.
 
-If the signature is truly unchanged, this is usually enough.
+The picker is limited to the hook's target assembly. If the method moved to another assembly, create a replacement hook in that assembly instead.
 
-### Step 4B: The signature changed
+### Step 4B: The hook behavior changed
 
-The hook must target the new signature. The editor does not let you rewrite a signature in place, because that would silently break hook metadata.
+If the signature changed significantly or the method now behaves differently, create a replacement hook so the old metadata stays clear.
 
 1. Record the old hook settings: Oxide hook name, category, description, injection index, return/argument settings, and any `Modify` instructions.
 2. Rename the old hook to something clearly retired, or flag it. Flagged hooks are skipped by the patcher.
@@ -533,7 +560,7 @@ Only patch after verification is clean, or after you understand and accept the r
 - Re-reads the current assemblies.
 - Checks hooks, base hooks, modifiers, properties, and fields.
 - Writes flag reasons for invalid targets.
-- Does **not** modify the managed DLLs.
+- Does **not** modify the target DLLs.
 
 Verification may save the `.opj` when it finds changes, because the new flag state belongs in the project. Use a test copy of the project if you do not want the original changed.
 
@@ -574,7 +601,7 @@ If a hook fails, the log reports it and the hook is flagged for the next run.
 
 ### Install on a local server
 
-Patching **is** the install step. The files are already in the managed folder.
+Patching **is** the install step. The files are already in the target assembly folder.
 
 1. Stop the server.
 2. Patch.
@@ -586,7 +613,7 @@ Patching **is** the install step. The files are already in the managed folder.
 
 Stop the server before changing any DLLs.
 
-**Safest rollback:** run SteamCMD with `validate` for app `258550`. This restores missing or damaged server files. Then delete the stale `*_Original.dll` backups so the next patch starts clean.
+**Safest rollback for legacy Rust:** run SteamCMD with `validate` for app `258550`. This restores missing or damaged server files. Then delete the stale `*_Original.dll` backups so the next patch starts clean. For Ferrite, reinstall or update the server with its normal installer, or restore the pre-patch `bin` and `oxide\.oxide` folders.
 
 **Manual rollback:** for each patched assembly:
 
@@ -595,7 +622,7 @@ Stop the server before changing any DLLs.
 3. Keep the backup until the server starts correctly.
 4. Delete stale backups after a server update.
 
-If the whole server fails to start, restore the complete `Managed` folder from your pre-patch backup.
+If the whole server fails to start, restore the complete assembly folder from your pre-patch backup (`Managed` or Ferrite `bin`), along with the Ferrite `oxide\.oxide` runtime folder.
 
 ---
 
@@ -642,9 +669,10 @@ A flagged hook reports `Referenced method has changed.`
 2. Find the new location and read the full signature.
 3. In Oxide Patcher, open `Tools > Find Method...` and search the same name.
 4. Compare the current signature with the old hook's **Signature** field.
-5. If the type moved but the signature is identical, edit **Target type** and save.
-6. If the signature changed, create a replacement hook using the current method and copy the old hook's Oxide name and settings.
-7. Verify, patch, and test.
+5. Use the hook editor's **Find** button to select the current method; this updates the target type and signature.
+6. Save and run `Project > Verify Project`.
+7. If the hook behavior changed too, create a replacement hook using the current method and copy the old hook's Oxide name and settings.
+8. Verify, patch, and test.
 
 ---
 
@@ -652,12 +680,12 @@ A flagged hook reports `Referenced method has changed.`
 
 The patcher works on files, not on a remote host. For a hosted Rust server:
 
-1. Download or copy the server's `RustDedicated_Data\Managed` folder to your PC.
+1. Download or copy the server's assembly folder to your PC: `RustDedicated_Data\Managed` for legacy Rust, or `bin` for Ferrite.
 2. Patch the local copy.
 3. Stop the hosted server.
 4. Upload the changed files back to the host:
    - The patched live DLLs.
-   - Any newly installed `Oxide.*.dll` runtime files.
+   - Any newly installed `Oxide.*.dll` runtime files, including `oxide\.oxide` and `Oxide.Rust.Bootstrap.dll` for Ferrite.
    - The `*_Original.dll` backups if you want to keep the same re-patch history on the host.
 5. Start the hosted server and check the console.
 
@@ -675,14 +703,14 @@ When uploading documentation or builds to GitHub:
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
-| The app opens but no project tree appears | The `.opj` target folder is wrong or the DLLs are missing. | Use `Project > Change Server Folder...` and pick the server root or `Managed`. |
+| The app opens but no project tree appears | The `.opj` target folder is wrong or the DLLs are missing. | Use `Project > Change Server Folder...` and pick the server root or assembly folder (`Managed` or Ferrite `bin`). |
 | "Project loaded, but its server folder is missing" | The target path no longer exists. | Re-point the project or restore the server folder. |
 | "No matching methods were found" in Add Hook | Wrong assembly filter, project not loaded, or method name changed. | Choose **All assemblies**, search the type name, and confirm the project loaded. |
 | Hook is flagged with "Referenced method has changed." | A Rust update changed the signature or moved the method. | Use Find Method/Browse Assemblies and create a replacement hook if needed. |
 | Patch says success but the old behavior is still present | Stale `*_Original.dll` backup or old server process still running. | Stop the server, delete stale backups, verify, patch, and restart. |
 | Server fails to start after patching | Bad hook, mismatched runtime, or missing dependency. | Restore backups, validate with SteamCMD, then re-patch with flagged hooks disabled. |
 | Plugins do not see the hook | The plugin expects a different Oxide hook name. | Check the hook's **Oxide hook name** and the plugin's subscription name. |
-| Runtime DLLs are missing | The server has no Oxide runtime files. | Patch once; missing `Oxide.*.dll` files are installed automatically. |
+| Runtime DLLs are missing | The server has no Oxide runtime files. | Patch once; missing files are installed into `Managed` or Ferrite `oxide\.oxide`, with the bootstrap in Ferrite `bin`. |
 | Existing Oxide DLLs are outdated | The patcher intentionally does not overwrite existing runtime files. | Update or replace the runtime DLLs manually, then verify and patch. |
 | "Failed to apply hook ... invalid injection index" | The injection point does not exist in the current method. | Set a valid index, or use `0` for a normal call hook. |
 | Verify keeps showing stale flags | The project still contains old flags or retired hooks. | Unflag valid items, remove replaced hooks, and verify again. |
@@ -693,7 +721,7 @@ When uploading documentation or builds to GitHub:
 ### If you are unsure
 
 1. Do not patch the live server.
-2. Copy the server's `Managed` folder to a test directory.
+2. Copy the server's assembly folder (`Managed` or Ferrite `bin`) to a test directory.
 3. Point a copy of the `.opj` project at the test folder.
 4. Patch the test folder first.
 5. Start a test server and confirm it loads before touching production.
@@ -708,7 +736,7 @@ The same executable can run without the UI.
 | --- | --- |
 | `-c`, `--cli`, `--headless` | Run in CLI mode. |
 | `.opj` path | Project file to load. Defaults to `Rust.opj` in the current directory. |
-| `-p <folder>` | Override the project's target managed folder. |
+| `-p <folder>` | Override the project's target assembly folder. |
 | `-verify` | Verify the project before patching. |
 | `-skip` | Skip the patch step. Useful with `-verify` or `-docs`. |
 | `-unflag` | Clear all flags and save the project before continuing. |
@@ -721,6 +749,7 @@ The same executable can run without the UI.
 OxidePatcher.exe -c -verify "C:\RustServer\Rust.opj"
 OxidePatcher.exe -c "C:\RustServer\Rust.opj"
 OxidePatcher.exe -c -p "C:\RustServer\RustDedicated_Data\Managed" "C:\RustServer\Rust.opj"
+OxidePatcher.exe -c -p "C:\FerriteServer\bin" "C:\FerriteServer\Rust.opj"
 OxidePatcher.exe -c -skip -docs "C:\RustServer\docs-data.json" "C:\RustServer\Rust.opj"
 ```
 
@@ -737,8 +766,10 @@ For automation clients, `OxidePatcher.exe --mcp` starts a JSON-RPC MCP server. I
 ### Requirements
 
 - Windows x64
-- .NET 10 SDK
+- .NET 11 SDK
 - Git
+
+`global.json` pins SDK `11.0.100` with `rollForward: latestFeature`. Run `dotnet --version` from the repository root to confirm the SDK selected for the build.
 
 ### Build
 
@@ -759,6 +790,8 @@ The output is:
 ```text
 publish\OxidePatcher.exe
 ```
+
+If a previous publish folder is locked, publish to a clean temporary folder and copy `OxidePatcher.exe` into `publish` afterward. This avoids `GenerateBundle` errors caused by stale single-file bundler state.
 
 The project uses:
 
@@ -788,6 +821,7 @@ The project uses:
 | `src/Mcp/` | Optional MCP server. |
 | `src/Assets/` | Embedded Oxide runtime DLLs and application icon. |
 | `docs/images/` | README screenshots and diagrams. |
+| `global.json` | Pins the .NET 11 SDK family used by the build. |
 | `README.md` | This guide. |
 
 ---
@@ -796,13 +830,14 @@ The project uses:
 
 - Original Oxide Patcher project: OxideMod and contributors.
 - This standalone Avalonia edition: `bmgjet` and contributors.
+- Ferrite server support: OxideMod, Ferrite contributors, and the Oxide Patcher Next contributors.
 - Built with Avalonia, Mono.Cecil, ICSharpCode.Decompiler, TextMateSharp, and Newtonsoft.Json.
 
 ### Safety rules
 
 - Stop the server before patching.
 - Test on a copy first.
-- Keep a full `Managed` backup before the first patch.
+- Keep a full backup of the assembly folder (`Managed` or Ferrite `bin`) before the first patch, plus Ferrite `oxide\.oxide`.
 - Delete stale `*_Original.dll` files after a Rust update.
 - Do not upload game assemblies or patched DLLs to a public repository.
 - Only run releases downloaded from the official GitHub release page.

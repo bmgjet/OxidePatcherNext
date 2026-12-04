@@ -116,15 +116,41 @@
                       ResizeDirection="Rows"
                       Background="{DynamicResource BorderBrush}" />
 
-        <TabControl Grid.Row="2">
+        <TabControl x:Name="LogTabs" Grid.Row="2">
           <TabItem Header="Flagged Items">
             <ListBox x:Name="FlaggedList" Margin="4" />
           </TabItem>
-          <TabItem Header="Patch Log">
-            <ListBox x:Name="LogList"
-                     Margin="4"
-                     FontFamily="{DynamicResource MonoFont}"
-                     FontSize="12" />
+          <TabItem x:Name="PatchLogTab" Header="Patch Log">
+            <Grid RowDefinitions="Auto,*">
+              <StackPanel x:Name="PatchProgressPanel"
+                          Grid.Row="0"
+                          IsVisible="False"
+                          Margin="6,6,6,0"
+                          Spacing="4">
+                <TextBlock x:Name="PatchProgressText"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedText}" />
+                <ProgressBar x:Name="PatchProgressBar"
+                             Height="6"
+                             Minimum="0"
+                             Maximum="1" />
+              </StackPanel>
+              <ListBox x:Name="LogList"
+                       Grid.Row="1"
+                       Margin="4"
+                       SelectionMode="Multiple"
+                       FontFamily="{DynamicResource MonoFont}"
+                       FontSize="12">
+                <ListBox.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Copy Selected" Click="CopyLogSelected_Click" />
+                    <MenuItem Header="Copy All" Click="CopyLogAll_Click" />
+                    <Separator />
+                    <MenuItem Header="Clear Log" Click="ClearLog_Click" />
+                  </ContextMenu>
+                </ListBox.ContextMenu>
+              </ListBox>
+            </Grid>
           </TabItem>
         </TabControl>
       </Grid>

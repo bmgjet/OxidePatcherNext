@@ -13,6 +13,7 @@ using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Oxide.Patcher.Common;
 using Oxide.Patcher.Hooks;
+using Oxide.Patcher.Patching;
 
 using ILVariable = ICSharpCode.Decompiler.IL.ILVariable;
 using MetadataTokens = System.Reflection.Metadata.Ecma335.MetadataTokens;
@@ -691,7 +692,9 @@ namespace Oxide.Patcher.Docs
                     string scopeName = baseType.Scope.Name;
 
                     string baseTypePath = $"{_targetDirectory}\\{scopeName}{(scopeName.EndsWith(".dll") ? "" : ".dll")}";
-                    AssemblyDefinition baseTypeAssembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(baseTypePath)));
+                    AssemblyDefinition baseTypeAssembly = AssemblyDefinition.ReadAssembly(
+                        new MemoryStream(File.ReadAllBytes(baseTypePath)),
+                        new ReaderParameters { AssemblyResolver = new PatcherAssemblyResolver(_targetDirectory) });
 
                     currentArg = baseTypeAssembly.MainModule.Types.Single(x => x.FullName == baseType.FullName);
                 }

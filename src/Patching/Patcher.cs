@@ -36,6 +36,11 @@ namespace Oxide.Patcher.Patching
         public event Action<string> OnLogMessage;
 
         /// <summary>
+        /// Reports completed work units and the total work units for a patch run.
+        /// </summary>
+        public event Action<int, int> OnProgress;
+
+        /// <summary>
         /// Directory where the patcher resides
         /// </summary>
         public string Directory { get; }
@@ -128,6 +133,21 @@ namespace Oxide.Patcher.Patching
                 return patchedAssemblies;
             }
 
+            int totalWork = PatchProject.Manifests.Sum(manifest =>
+                manifest.Fields.Count +
+                manifest.Hooks.Count +
+                (applyModifiers ? manifest.Modifiers.Count : 0) +
+                (save ? 1 : 0));
+            int completedWork = 0;
+
+            void AdvanceWork(int amount = 1)
+            {
+                completedWork += amount;
+                OnProgress?.Invoke(Math.Min(completedWork, totalWork), totalWork);
+            }
+
+            OnProgress?.Invoke(0, totalWork);
+
             EnsureOxideRuntime();
 
             ReaderParameters readerParams = new ReaderParameters
@@ -164,6 +184,10 @@ namespace Oxide.Patcher.Patching
                 AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(filename)), readerParams);
 
                 InjectCustomFields(manifest.Fields, assembly);
+                if (manifest.Fields.Count > 0)
+                {
+                    AdvanceWork(manifest.Fields.Count);
+                }
 
                 // Save it
                 Log("First pass saving assembly {0}", manifest.AssemblyName);
@@ -187,6 +211,7 @@ namespace Oxide.Patcher.Patching
                 foreach (Hook hook in manifest.Hooks)
                 {
                     InjectHook(hook, assembly, baseHooks, cloneHooks);
+                    AdvanceWork();
                 }
 
                 // Loop each access modifier
@@ -195,13 +220,17 @@ namespace Oxide.Patcher.Patching
                     foreach (Modifier modifier in manifest.Modifiers)
                     {
                         ApplyModifier(modifier, assembly);
+                        AdvanceWork();
                     }
                 }
+
+                CoreLibReferenceNormalizer.Normalize(assembly);
 
                 if (save)
                 {
                     Log("Saving assembly {0}", manifest.AssemblyName);
                     assembly.Write(GetAssemblyFilename(manifest.AssemblyName, false));
+                    AdvanceWork();
                 }
             }
 
@@ -245,6 +274,7 @@ namespace Oxide.Patcher.Patching
                 AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(filename)), readerParams);
 
                 InjectCustomFields(manifest.Fields, assembly);
+                CoreLibReferenceNormalizer.Normalize(assembly);
 
                 return assembly;
             }
@@ -337,7 +367,18 @@ namespace Oxide.Patcher.Patching
                     continue;
                 }
 
-                if (!OxideDefinitions.OxideDefinitions.TryParseType(field.FieldType, out OxideTypeDefinition def, out string error))
+                TypeReference? fieldType = null;
+                string[] fieldTypeParts = field.FieldType.Split('|');
+                if (fieldTypeParts.Length == 2 &&
+                    TryGetWellKnownType(assemblyDefinition.MainModule, fieldTypeParts[0], fieldTypeParts[1], out TypeReference wellKnownType))
+                {
+                    fieldType = assemblyDefinition.MainModule.Import(wellKnownType);
+                }
+                else if (OxideDefinitions.OxideDefinitions.TryParseType(field.FieldType, out OxideTypeDefinition def, out string error))
+                {
+                    fieldType = assemblyDefinition.MainModule.Import(def.GetTypeReference());
+                }
+                else
                 {
                     Log($"Failed to add field {field.TypeName}::{field.Name}, {error}");
                     continue;
@@ -345,13 +386,51 @@ namespace Oxide.Patcher.Patching
 
                 FieldDefinition newField = new FieldDefinition(field.Name,
                     FieldAttributes.Public | FieldAttributes.NotSerialized,
-                    assemblyDefinition.MainModule.Import(def.GetTypeReference()));
+                    fieldType);
 
                 TypeDefinition target = assemblyDefinition.MainModule.GetType(field.TypeName);
                 target.Fields.Add(newField);
 
                 Log($"Applied new field {field.Name} to {field.TypeName}");
             }
+        }
+
+        private static bool TryGetWellKnownType(ModuleDefinition module, string assemblyName, string typeName, out TypeReference type)
+        {
+            string name = assemblyName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? assemblyName[..^4]
+                : assemblyName;
+
+            if (string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
+            {
+                switch (typeName)
+                {
+                    case "System.Boolean": type = module.TypeSystem.Boolean; return true;
+                    case "System.Byte": type = module.TypeSystem.Byte; return true;
+                    case "System.SByte": type = module.TypeSystem.SByte; return true;
+                    case "System.Char": type = module.TypeSystem.Char; return true;
+                    case "System.Int16": type = module.TypeSystem.Int16; return true;
+                    case "System.UInt16": type = module.TypeSystem.UInt16; return true;
+                    case "System.Int32": type = module.TypeSystem.Int32; return true;
+                    case "System.UInt32": type = module.TypeSystem.UInt32; return true;
+                    case "System.Int64": type = module.TypeSystem.Int64; return true;
+                    case "System.UInt64": type = module.TypeSystem.UInt64; return true;
+                    case "System.Single": type = module.TypeSystem.Single; return true;
+                    case "System.Double": type = module.TypeSystem.Double; return true;
+                    case "System.String": type = module.TypeSystem.String; return true;
+                    case "System.Object": type = module.TypeSystem.Object; return true;
+                    case "System.IntPtr": type = module.TypeSystem.IntPtr; return true;
+                    case "System.UIntPtr": type = module.TypeSystem.UIntPtr; return true;
+                    case "System.TypedReference": type = module.TypeSystem.TypedReference; return true;
+                    case "System.Void": type = module.TypeSystem.Void; return true;
+                }
+            }
+
+            type = null;
+            return false;
         }
 
         private void ApplyModifier(Modifier modifier, AssemblyDefinition assembly)

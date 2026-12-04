@@ -20,7 +20,7 @@ internal sealed record SteamCmdUpdateResult(
     int ExitCode,
     string SteamCmdPath,
     string InstallDirectory,
-    RustServerBranch Branch,
+    string Branch,
     string? ManagedDirectory,
     bool UseManagedDirectory);
 
@@ -30,7 +30,7 @@ internal sealed class SteamCmdWindow : Window
     private readonly bool _canSwitchProject;
     private readonly TextBox _steamCmdBox = new();
     private readonly TextBox _installBox = new();
-    private readonly ComboBox _branchBox = new();
+    private readonly TextBox _branchBox = new();
     private readonly TextBox _previewBox = new();
     private readonly ListBox _logList = new();
     private readonly TextBlock _statusText = new();
@@ -74,10 +74,10 @@ internal sealed class SteamCmdWindow : Window
             ? configuredSteamCmd
             : SteamCmdUpdater.FindSteamCmd() ?? configuredSteamCmd;
         _installBox.Text = GuessInstallDirectory(settings.RustServerInstallDirectory, currentManagedDirectory);
-        PopulateBranches();
+        _branchBox.Text = SteamCmdUpdater.NormalizeBranch(settings.SteamBranch);
         _steamCmdBox.TextChanged += (_, _) => UpdatePreview();
         _installBox.TextChanged += (_, _) => UpdatePreview();
-        _branchBox.SelectionChanged += (_, _) => UpdatePreview();
+        _branchBox.TextChanged += (_, _) => UpdatePreview();
         _startButton.Click += async (_, _) => await StartUpdateAsync();
         _cancelButton.Click += (_, _) => _runningCts?.Cancel();
         Closing += (_, _) => _runningCts?.Cancel();
@@ -116,7 +116,7 @@ internal sealed class SteamCmdWindow : Window
         });
         heading.Children.Add(new TextBlock
         {
-            Text = "Run SteamCMD for Rust Dedicated on the public, staging or aux01 branch.",
+            Text = "Run SteamCMD for Rust Dedicated on public or any typed Steam beta branch.",
             Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"))
         });
         root.Children.Add(heading);
@@ -137,6 +137,7 @@ internal sealed class SteamCmdWindow : Window
         Grid.SetRow(branchLabel, 2);
         form.Children.Add(branchLabel);
         _branchBox.Margin = new Thickness(0, 0, 0, 8);
+        _branchBox.Watermark = "public, staging, aux01, or another Steam beta branch";
         Grid.SetRow(_branchBox, 2);
         Grid.SetColumn(_branchBox, 1);
         Grid.SetColumnSpan(_branchBox, 2);
@@ -239,33 +240,18 @@ internal sealed class SteamCmdWindow : Window
         Margin = new Thickness(0, 0, 10, 8)
     };
 
-    private void PopulateBranches()
-    {
-        _branchBox.Items.Add(new BranchChoice(RustServerBranch.Public));
-        _branchBox.Items.Add(new BranchChoice(RustServerBranch.Staging));
-        _branchBox.Items.Add(new BranchChoice(RustServerBranch.Aux01));
-        RustServerBranch selected = SteamCmdUpdater.ParseBranch(_settings.SteamBranch);
-        _branchBox.SelectedIndex = selected switch
-        {
-            RustServerBranch.Staging => 1,
-            RustServerBranch.Aux01 => 2,
-            _ => 0
-        };
-    }
-
     private void UpdatePreview()
     {
         string steamCmd = _steamCmdBox.Text?.Trim() ?? string.Empty;
         string install = _installBox.Text?.Trim() ?? string.Empty;
-        RustServerBranch branch = SelectedBranch;
+        string branch = SelectedBranch;
 
         _previewBox.Text = steamCmd.Length == 0 || install.Length == 0
             ? "Select SteamCMD and a server install folder to preview the command."
             : SteamCmdUpdater.BuildDisplayCommand(steamCmd, install, branch);
     }
 
-    private RustServerBranch SelectedBranch =>
-        (_branchBox.SelectedItem as BranchChoice)?.Branch ?? RustServerBranch.Public;
+    private string SelectedBranch => SteamCmdUpdater.NormalizeBranch(_branchBox.Text);
 
     private async Task BrowseSteamCmdAsync()
     {
@@ -368,7 +354,7 @@ internal sealed class SteamCmdWindow : Window
         _progressBar.IsIndeterminate = true;
         _progressBar.Value = 0;
         SetRunning(true);
-        _statusText.Text = $"Updating Rust server ({SteamCmdUpdater.BranchName(SelectedBranch)})...";
+        _statusText.Text = $"Updating Rust server ({SelectedBranch})...";
 
         try
         {
@@ -381,7 +367,7 @@ internal sealed class SteamCmdWindow : Window
                 UpdatePreview();
             }
 
-            _statusText.Text = $"Updating Rust server ({SteamCmdUpdater.BranchName(SelectedBranch)})...";
+        _statusText.Text = $"Updating Rust server ({SelectedBranch})...";
             _progressBar.IsIndeterminate = true;
             _progressBar.Value = 0;
             _exitCode = await SteamCmdUpdater.UpdateAsync(
@@ -496,7 +482,7 @@ internal sealed class SteamCmdWindow : Window
         _progressBar.IsVisible = true;
         _progressBar.IsIndeterminate = false;
         _progressBar.Value = Math.Clamp(percent, 0, 100);
-        _statusText.Text = $"Updating Rust server ({SteamCmdUpdater.BranchName(SelectedBranch)})... {percent:0.#}%";
+        _statusText.Text = $"Updating Rust server ({SelectedBranch})... {percent:0.#}%";
     }
 
     private void CloseWithResult()
@@ -529,7 +515,7 @@ internal sealed class SteamCmdWindow : Window
     {
         _settings.SteamCmdPath = _steamCmdBox.Text?.Trim() ?? string.Empty;
         _settings.RustServerInstallDirectory = _installBox.Text?.Trim() ?? string.Empty;
-        _settings.SteamBranch = SteamCmdUpdater.BranchName(SelectedBranch);
+        _settings.SteamBranch = SelectedBranch;
         _settings.Save();
     }
 
@@ -564,15 +550,5 @@ internal sealed class SteamCmdWindow : Window
         }
 
         return trimmed;
-    }
-
-    private sealed record BranchChoice(RustServerBranch Branch)
-    {
-        public override string ToString() => Branch switch
-        {
-            RustServerBranch.Staging => "Staging",
-            RustServerBranch.Aux01 => "Aux01",
-            _ => "Public"
-        };
     }
 }

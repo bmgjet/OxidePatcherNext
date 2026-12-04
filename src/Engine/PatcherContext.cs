@@ -5,6 +5,7 @@ using System.Threading;
 using Mono.Cecil;
 using Oxide.Patcher.Deobfuscation;
 using Oxide.Patcher.Hooks;
+using Oxide.Patcher.Patching;
 
 namespace Oxide.Patcher;
 
@@ -59,7 +60,17 @@ public static class PatcherContext
                 using MemoryStream buffer = new();
                 stream.CopyTo(buffer);
                 buffer.Position = 0;
-                _oxideAssembly = AssemblyDefinition.ReadAssembly(buffer);
+
+                string targetDirectory = CurrentProject?.TargetDirectory ?? AppContext.BaseDirectory;
+                if (!Directory.Exists(targetDirectory))
+                {
+                    targetDirectory = AppContext.BaseDirectory;
+                }
+
+                _oxideAssembly = AssemblyDefinition.ReadAssembly(buffer, new ReaderParameters
+                {
+                    AssemblyResolver = new PatcherAssemblyResolver(targetDirectory)
+                });
                 return _oxideAssembly;
             }
         }
@@ -84,6 +95,10 @@ public static class PatcherContext
     /// <summary>Resets cached engine state when a different project/server is opened.</summary>
     public static void ResetCaches()
     {
-        // Decompiler and assembly loader caches are keyed by path; nothing global to clear here.
+        lock (OxideLock)
+        {
+            _oxideAssembly?.Dispose();
+            _oxideAssembly = null;
+        }
     }
 }

@@ -81,6 +81,7 @@ public sealed class PatcherSession : IDisposable
         }
 
         Project.TargetDirectory = folder;
+        PatcherContext.ResetCaches();
         PatcherContext.CurrentProject = Project;
         Project.Save(ProjectPath);
 
@@ -131,6 +132,7 @@ public sealed class PatcherSession : IDisposable
 
         Loader?.Dispose();
         Loader = null;
+        PatcherContext.ResetCaches();
 
         if (string.IsNullOrWhiteSpace(Project.TargetDirectory) || !Directory.Exists(Project.TargetDirectory))
         {
@@ -156,7 +158,7 @@ public sealed class PatcherSession : IDisposable
     public AssemblyLoader RequireLoader() =>
         Loader ?? throw new InvalidOperationException("No project is loaded.");
 
-    public async Task<PatchResult> PatchAsync(Action<string> log, CancellationToken cancellationToken = default)
+    public async Task<PatchResult> PatchAsync(Action<string> log, Action<int, int>? progress = null, CancellationToken cancellationToken = default)
     {
         if (Project == null)
         {
@@ -165,6 +167,7 @@ public sealed class PatcherSession : IDisposable
 
         PatchResult result = new();
         Oxide.Patcher.Patching.Patcher patcher = new(Project, false);
+        patcher.OnProgress += (current, total) => progress?.Invoke(current, total);
         patcher.OnLogMessage += message =>
         {
             lock (result.Log)
@@ -201,14 +204,14 @@ public sealed class PatcherSession : IDisposable
         return result;
     }
 
-    public async Task GenerateDocsAsync(string outputFile, Action<string> log, CancellationToken cancellationToken = default)
+    public async Task GenerateDocsAsync(string outputFile, Action<string> log, Action<int, int>? progress = null, CancellationToken cancellationToken = default)
     {
         if (Project == null)
         {
             throw new InvalidOperationException("No project is loaded.");
         }
 
-        await Task.Run(() => DocsGenerator.GenerateFile(Project, outputFile, log), cancellationToken).ConfigureAwait(false);
+        await Task.Run(() => DocsGenerator.GenerateFile(Project, outputFile, log, progress), cancellationToken).ConfigureAwait(false);
     }
 
     public IEnumerable<(Manifest Manifest, TypeDefinition Type)> EnumerateTypes()
@@ -241,5 +244,6 @@ public sealed class PatcherSession : IDisposable
         ProjectPath = null;
         LastVerification = null;
         PatcherContext.CurrentProject = null;
+        PatcherContext.ResetCaches();
     }
 }

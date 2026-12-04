@@ -463,7 +463,7 @@ internal sealed class McpServer : IDisposable
     private JObject PatchProject()
     {
         RequireLoader();
-        PatchResult result = _session.PatchAsync(_ => { }, CancellationToken.None).GetAwaiter().GetResult();
+        PatchResult result = _session.PatchAsync(_ => { }, null, CancellationToken.None).GetAwaiter().GetResult();
         return new JObject
         {
             ["success"] = result.Success,
@@ -477,7 +477,7 @@ internal sealed class McpServer : IDisposable
     {
         RequireLoader();
         string outputPath = RequiredString(args, "output_path");
-        _session.GenerateDocsAsync(outputPath, _ => { }, CancellationToken.None).GetAwaiter().GetResult();
+        _session.GenerateDocsAsync(outputPath, _ => { }, null, CancellationToken.None).GetAwaiter().GetResult();
         return new JObject
         {
             ["output_path"] = outputPath,

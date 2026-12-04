@@ -20,12 +20,23 @@ public static class DocsGenerator
     internal static AssemblyLoader? AssemblyLoader;
     internal static string TargetDirectory = string.Empty;
 
-    public static void GenerateFile(Project project, string outputFile = "docs.json", Action<string>? log = null)
+    public static void GenerateFile(Project project, string outputFile = "docs.json", Action<string>? log = null, Action<int, int>? progress = null)
     {
         AssemblyLoader = new AssemblyLoader(project, string.Empty);
         TargetDirectory = project.TargetDirectory;
         DocsData docsData = new();
         List<DocsHook> hooks = new();
+
+        int totalWork = project.Manifests.Sum(manifest => 1 + manifest.Hooks.Count * 2) + 1;
+        int completedWork = 0;
+
+        void Advance(int amount = 1)
+        {
+            completedWork += amount;
+            progress?.Invoke(Math.Min(completedWork, totalWork), totalWork);
+        }
+
+        progress?.Invoke(0, totalWork);
 
         foreach (Manifest manifest in project.Manifests)
         {
@@ -33,8 +44,11 @@ public static class DocsGenerator
             if (docsAssembly == null)
             {
                 log?.Invoke($"Skipping missing assembly {manifest.AssemblyName}");
+                Advance(1 + manifest.Hooks.Count * 2);
                 continue;
             }
+
+            Advance();
 
             Dictionary<Hook, Hook> cloneHooks = manifest.Hooks.Where(h => h.BaseHook != null).ToDictionary(h => h.BaseHook!);
             Dictionary<string, TypeDefinition> typesByName = docsAssembly.Modules
@@ -46,6 +60,7 @@ public static class DocsGenerator
             {
                 if (!ShouldApplyPatch(hook, cloneHooks))
                 {
+                    Advance();
                     continue;
                 }
 
@@ -63,6 +78,10 @@ public static class DocsGenerator
                 {
                     ReportHookError(hook, e, log);
                 }
+                finally
+                {
+                    Advance();
+                }
             }
 
             using MemoryStream stream = new();
@@ -77,11 +96,13 @@ public static class DocsGenerator
                 if (hook.Flagged)
                 {
                     log?.Invoke($"Skipping flagged hook {hook.Name}");
+                    Advance();
                     continue;
                 }
 
                 if (hook.BaseHook != null && hook.BaseHook.Flagged)
                 {
+                    Advance();
                     continue;
                 }
 
@@ -106,6 +127,10 @@ public static class DocsGenerator
                 {
                     ReportHookError(hook, e, log);
                 }
+                finally
+                {
+                    Advance();
+                }
             }
         }
 
@@ -122,6 +147,7 @@ public static class DocsGenerator
             NullValueHandling = NullValueHandling.Ignore,
             Formatting = Formatting.Indented
         }));
+        Advance();
 
         log?.Invoke($"Docs data written to {outputFile}");
     }

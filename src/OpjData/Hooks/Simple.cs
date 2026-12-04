@@ -619,9 +619,10 @@ namespace Oxide.Patcher.Hooks
 
             if (arg.IsValueType || arg.IsByReference)
             {
+                TypeReference resolvedArg = RemapCoreLibType(originalMethod.Module, arg.Resolve());
                 weaver.Add(arg.Module == originalMethod.Module
-                    ? Instruction.Create(OpCodes.Box, arg.Resolve())
-                    : Instruction.Create(OpCodes.Box, originalMethod.Module.Import(arg.Resolve())));
+                    ? Instruction.Create(OpCodes.Box, resolvedArg)
+                    : Instruction.Create(OpCodes.Box, originalMethod.Module.Import(resolvedArg)));
             }
 
             return i >= 1;
@@ -742,10 +743,21 @@ namespace Oxide.Patcher.Hooks
                     string scopeAssemblyName = scopeName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
                         ? scopeName[..^4]
                         : scopeName;
-                    AssemblyDefinition baseTypeAssembly =
-                        string.Equals(scopeAssemblyName, "Oxide.Core", StringComparison.OrdinalIgnoreCase)
-                            ? PatcherContext.OxideAssembly
-                            : AssemblyDefinition.ReadAssembly($"{targetDirectory}\\{scopeName}{(scopeName.EndsWith(".dll") ? "" : ".dll")}");
+                    AssemblyDefinition baseTypeAssembly;
+                    if (string.Equals(scopeAssemblyName, "Oxide.Core", StringComparison.OrdinalIgnoreCase))
+                    {
+                        baseTypeAssembly = PatcherContext.OxideAssembly;
+                    }
+                    else if (originalMethod.Module.AssemblyResolver != null)
+                    {
+                        baseTypeAssembly = originalMethod.Module.AssemblyResolver.Resolve(
+                            new AssemblyNameReference(scopeAssemblyName, new Version(0, 0, 0, 0)));
+                    }
+                    else
+                    {
+                        baseTypeAssembly = new PatcherAssemblyResolver(targetDirectory).Resolve(
+                            new AssemblyNameReference(scopeAssemblyName, new Version(0, 0, 0, 0)));
+                    }
                     currentArg = baseTypeAssembly.MainModule.Types.Single(x => x.FullName == baseType.FullName);
                 }
                 else
@@ -755,6 +767,38 @@ namespace Oxide.Patcher.Hooks
             }
 
             return false;
+        }
+
+        private static TypeReference RemapCoreLibType(ModuleDefinition module, TypeReference type)
+        {
+            if (type.Scope is not AssemblyNameReference scope ||
+                !string.Equals(scope.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
+            {
+                return type;
+            }
+
+            return type.FullName switch
+            {
+                "System.Boolean" => module.TypeSystem.Boolean,
+                "System.Byte" => module.TypeSystem.Byte,
+                "System.SByte" => module.TypeSystem.SByte,
+                "System.Char" => module.TypeSystem.Char,
+                "System.Int16" => module.TypeSystem.Int16,
+                "System.UInt16" => module.TypeSystem.UInt16,
+                "System.Int32" => module.TypeSystem.Int32,
+                "System.UInt32" => module.TypeSystem.UInt32,
+                "System.Int64" => module.TypeSystem.Int64,
+                "System.UInt64" => module.TypeSystem.UInt64,
+                "System.Single" => module.TypeSystem.Single,
+                "System.Double" => module.TypeSystem.Double,
+                "System.String" => module.TypeSystem.String,
+                "System.Object" => module.TypeSystem.Object,
+                "System.IntPtr" => module.TypeSystem.IntPtr,
+                "System.UIntPtr" => module.TypeSystem.UIntPtr,
+                "System.TypedReference" => module.TypeSystem.TypedReference,
+                "System.Void" => module.TypeSystem.Void,
+                _ => type
+            };
         }
 
     }

@@ -22,6 +22,7 @@ internal sealed record MethodLookup(
 internal sealed class FindMethodWindow : Window
 {
     private readonly PatcherSession _session;
+    private readonly string? _initialAssemblyName;
     private readonly ComboBox _assemblyBox = new();
     private readonly TextBox _searchBox = new();
     private readonly Button _searchButton = new() { Content = "Search" };
@@ -29,9 +30,10 @@ internal sealed class FindMethodWindow : Window
     private readonly TextBlock _selectionText = new();
     private readonly TextBlock _statusText = new();
 
-    public FindMethodWindow(PatcherSession session, string? initialQuery = null)
+    public FindMethodWindow(PatcherSession session, string? initialQuery = null, string? initialAssemblyName = null)
     {
         _session = session;
+        _initialAssemblyName = initialAssemblyName;
         Title = "Find Method";
         Width = 820;
         Height = 620;
@@ -62,8 +64,12 @@ internal sealed class FindMethodWindow : Window
         };
     }
 
-    public static Task<MethodLookup?> ShowAsync(Window owner, PatcherSession session, string? query = null) =>
-        new FindMethodWindow(session, query).ShowDialog<MethodLookup?>(owner);
+    public static Task<MethodLookup?> ShowAsync(
+        Window owner,
+        PatcherSession session,
+        string? query = null,
+        string? assemblyName = null) =>
+        new FindMethodWindow(session, query, assemblyName).ShowDialog<MethodLookup?>(owner);
 
     private Control BuildContent()
     {
@@ -145,12 +151,21 @@ internal sealed class FindMethodWindow : Window
     private void PopulateAssemblies()
     {
         _assemblyBox.Items.Add(new AssemblyChoice(null));
+        int selectedIndex = 0;
+        int index = 1;
         foreach (Manifest manifest in _session.Project?.Manifests ?? new List<Manifest>())
         {
             _assemblyBox.Items.Add(new AssemblyChoice(manifest));
+            if (_initialAssemblyName != null &&
+                string.Equals(manifest.AssemblyName, _initialAssemblyName, StringComparison.OrdinalIgnoreCase))
+            {
+                selectedIndex = index;
+            }
+
+            index++;
         }
 
-        _assemblyBox.SelectedIndex = 0;
+        _assemblyBox.SelectedIndex = selectedIndex;
     }
 
     private async Task SearchAsync()

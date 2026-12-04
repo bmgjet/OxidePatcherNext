@@ -66,7 +66,7 @@ public class Field
         AssemblyDefinition targetAssembly;
         try
         {
-            targetAssembly = AssemblyDefinition.ReadAssembly(targetAssemblyFile);
+            targetAssembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(targetAssemblyFile)));
         }
         catch
         {

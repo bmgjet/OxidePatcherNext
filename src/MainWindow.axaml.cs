@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using AvaloniaEdit;
+using AvaloniaEdit.Editing;
 using AvaloniaEdit.TextMate;
 using Mono.Cecil;
 using Newtonsoft.Json;
@@ -37,6 +39,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<object, TabEntry> _tabs = new();
     private readonly List<TextMateInstallation> _textMateInstallations = new();
     private bool _busy;
+    private string _logProgressLabel = string.Empty;
 
     public MainWindow()
     {
@@ -317,7 +320,7 @@ public partial class MainWindow : Window
         AppendLog($"SteamCMD update finished with exit code {result.ExitCode}.");
         if (result.Success)
         {
-            StatusText.Text = $"Rust server updated on the {SteamCmdUpdater.BranchName(result.Branch)} branch.";
+            StatusText.Text = $"Rust server updated on the {result.Branch} branch.";
             if (result.UseManagedDirectory &&
                 !string.IsNullOrWhiteSpace(result.ManagedDirectory) &&
                 _session.Project != null)
@@ -752,9 +755,10 @@ public partial class MainWindow : Window
         _settings.Save();
 
         SetBusy(true, "Generating docs...");
+        BeginLogProgress("Generating docs...");
         try
         {
-            await _session.GenerateDocsAsync(outputPath, AppendLog);
+            await _session.GenerateDocsAsync(outputPath, AppendLog, ReportLogProgress);
             StatusText.Text = $"Docs written to {outputPath}.";
             AppendLog($"Docs written to: {outputPath}");
         }
@@ -779,9 +783,10 @@ public partial class MainWindow : Window
         }
 
         SetBusy(true, "Patching...");
+        BeginLogProgress("Patching...");
         try
         {
-            PatchResult result = await _session.PatchAsync(AppendLog);
+            PatchResult result = await _session.PatchAsync(AppendLog, ReportLogProgress);
             RefreshTree();
             RefreshFlaggedList();
             RenderVerification(_session.LastVerification);
@@ -813,7 +818,7 @@ public partial class MainWindow : Window
     private async void About_Click(object? sender, RoutedEventArgs e)
     {
         Version? version = typeof(MainWindow).Assembly.GetName().Version;
-        string text = $"Oxide Patcher {version}\n\nStandalone Avalonia edition for .NET 10.\nSupports Rust server patching, verification, docs and MCP.";
+        string text = $"Oxide Patcher {version}\n\nStandalone Avalonia edition for .NET 11.\nSupports legacy Rust and Ferrite server patching, verification, docs and MCP.";
         await MessageDialog.ShowAsync(this, text, "About Oxide Patcher");
     }
 
@@ -994,21 +999,107 @@ public partial class MainWindow : Window
         TextBox typeNameBox = new() { Text = hook.TypeName };
         TextBox injectionBox = new();
         TextBox reasonBox = new() { Text = hook.FlagReason ?? string.Empty };
-        CheckBox flaggedBox = new() { Content = "Flagged", IsChecked = hook.Flagged };
+        MethodSignature selectedSignature = hook.Signature;
+        CheckBox flaggedBox = new()
+        {
+            Content = "Flagged",
+            IsChecked = hook.Flagged,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         TextBlock errorText = new()
         {
             Foreground = new SolidColorBrush(Color.Parse("#F75464")),
             TextWrapping = TextWrapping.Wrap
         };
 
-        StackPanel form = new() { Spacing = 8 };
-        form.Children.Add(LabeledControl("Name", nameBox));
-        form.Children.Add(LabeledControl("Oxide hook name", hookNameBox));
-        form.Children.Add(LabeledControl("Description", descriptionBox));
-        form.Children.Add(LabeledControl("Category", categoryBox));
-        form.Children.Add(LabeledControl("Target type", typeNameBox));
-        form.Children.Add(LabeledControl("Target assembly", ReadOnlyText(hook.AssemblyName)));
-        form.Children.Add(LabeledControl("Signature", ReadOnlyText(hook.Signature?.ToString() ?? "Missing")));
+        HookPreview? ilPreview = null;
+        Task<HookPreview?>? ilPreviewTask = null;
+        HookPreview? sourcePreview = null;
+        Task<HookPreview?>? sourcePreviewTask = null;
+        HookHighlight? ilHighlight = null;
+        HookHighlight? codeHighlight = null;
+
+        void InvalidatePreview()
+        {
+            ilPreview = null;
+            sourcePreview = null;
+            ilHighlight = null;
+            codeHighlight = null;
+        }
+
+        StackPanel detailsForm = new() { Spacing = 8 };
+        detailsForm.Children.Add(LabeledControl("Name", nameBox));
+        detailsForm.Children.Add(LabeledControl("Oxide hook name", hookNameBox));
+        detailsForm.Children.Add(LabeledControl("Description", descriptionBox));
+        detailsForm.Children.Add(LabeledControl("Category", categoryBox));
+        detailsForm.Children.Add(LabeledControl("Flag reason", reasonBox));
+
+        TextBox signatureBox = new()
+        {
+            Text = selectedSignature?.ToString() ?? "Missing",
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 34,
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        Button findSignature = new()
+        {
+            Content = "Find",
+            Width = 48,
+            Height = 34,
+            Padding = new Thickness(0),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(findSignature, "Find a method and update this signature");
+        findSignature.Click += async (_, _) =>
+        {
+            if (_session.Project == null || _session.Loader == null)
+            {
+                await MessageDialog.ShowAsync(this, "Open a project with a valid server folder before searching methods.", "No project assemblies", true);
+                return;
+            }
+
+            MethodLookup? lookup = await FindMethodWindow.ShowAsync(
+                this,
+                _session,
+                selectedSignature?.Name,
+                hook.AssemblyName);
+            if (lookup == null)
+            {
+                return;
+            }
+
+            if (!string.Equals(lookup.Manifest.AssemblyName, hook.AssemblyName, StringComparison.OrdinalIgnoreCase))
+            {
+                await MessageDialog.ShowAsync(
+                    this,
+                    $"The selected method belongs to {lookup.Manifest.AssemblyName}, but this hook targets {hook.AssemblyName}.",
+                    "Different target assembly",
+                    true);
+                return;
+            }
+
+            selectedSignature = Utility.GetMethodSignature(lookup.Method);
+            typeNameBox.Text = lookup.Type.FullName;
+            signatureBox.Text = selectedSignature.ToString();
+            InvalidatePreview();
+            StatusText.Text = $"Selected {lookup.Type.FullName}::{lookup.Method.Name} for {hook.Name}.";
+        };
+
+        Grid signatureRow = new()
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto")
+        };
+        signatureRow.Children.Add(signatureBox);
+        Grid.SetColumn(findSignature, 1);
+        signatureRow.Children.Add(findSignature);
+
+        StackPanel hookForm = new() { Spacing = 8 };
+        hookForm.Children.Add(LabeledControl("Target type", typeNameBox));
+        hookForm.Children.Add(LabeledControl("Signature", signatureRow));
+        hookForm.Children.Add(LabeledControl("Injection index", injectionBox));
 
         ComboBox? returnBehaviorBox = null;
         ComboBox? argumentBehaviorBox = null;
@@ -1031,10 +1122,9 @@ public partial class MainWindow : Window
                 SelectedItem = simple.ArgumentBehavior
             };
             argumentStringBox = new TextBox { Text = simple.ArgumentString ?? string.Empty };
-            form.Children.Add(LabeledControl("Injection index", injectionBox));
-            form.Children.Add(LabeledControl("Return behavior", returnBehaviorBox));
-            form.Children.Add(LabeledControl("Argument behavior", argumentBehaviorBox));
-            form.Children.Add(LabeledControl("Argument string", argumentStringBox));
+            hookForm.Children.Add(LabeledControl("Return behavior", returnBehaviorBox));
+            hookForm.Children.Add(LabeledControl("Argument behavior", argumentBehaviorBox));
+            hookForm.Children.Add(LabeledControl("Argument string", argumentStringBox));
         }
         else if (hook is Modify modify)
         {
@@ -1049,20 +1139,46 @@ public partial class MainWindow : Window
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"),
                 MinHeight = 180
             };
-            form.Children.Add(LabeledControl("Injection index", injectionBox));
-            form.Children.Add(LabeledControl("Remove count", removeCountBox));
-            form.Children.Add(LabeledControl("Argument override", argumentOverrideBox));
-            form.Children.Add(LabeledControl("Instructions JSON", instructionsBox));
+            hookForm.Children.Add(LabeledControl("Remove count", removeCountBox));
+            hookForm.Children.Add(LabeledControl("Argument override", argumentOverrideBox));
+            hookForm.Children.Add(LabeledControl("Instructions JSON", instructionsBox));
         }
         else if (hook is InitOxide initOxide)
         {
             injectionBox.Text = initOxide.InjectionIndex.ToString();
-            form.Children.Add(LabeledControl("Injection index", injectionBox));
         }
 
-        form.Children.Add(LabeledControl("Flag reason", reasonBox));
-        form.Children.Add(flaggedBox);
-        form.Children.Add(errorText);
+        typeNameBox.TextChanged += (_, _) => InvalidatePreview();
+        injectionBox.TextChanged += (_, _) => InvalidatePreview();
+        if (returnBehaviorBox != null)
+        {
+            returnBehaviorBox.SelectionChanged += (_, _) => InvalidatePreview();
+        }
+
+        if (argumentBehaviorBox != null)
+        {
+            argumentBehaviorBox.SelectionChanged += (_, _) => InvalidatePreview();
+        }
+
+        if (argumentStringBox != null)
+        {
+            argumentStringBox.TextChanged += (_, _) => InvalidatePreview();
+        }
+
+        if (removeCountBox != null)
+        {
+            removeCountBox.TextChanged += (_, _) => InvalidatePreview();
+        }
+
+        if (argumentOverrideBox != null)
+        {
+            argumentOverrideBox.TextChanged += (_, _) => InvalidatePreview();
+        }
+
+        if (instructionsBox != null)
+        {
+            instructionsBox.TextChanged += (_, _) => InvalidatePreview();
+        }
 
         Button save = new() { Content = "Save", Classes = { "primary" } };
         save.Click += (_, _) =>
@@ -1114,6 +1230,11 @@ public partial class MainWindow : Window
             hook.HookDescription = string.IsNullOrWhiteSpace(descriptionBox.Text) ? null : descriptionBox.Text!.Trim();
             hook.HookCategory = string.IsNullOrWhiteSpace(categoryBox.Text) ? null : categoryBox.Text!.Trim();
             hook.TypeName = typeNameBox.Text?.Trim() ?? string.Empty;
+            if (selectedSignature != null)
+            {
+                hook.Signature = selectedSignature;
+            }
+
             hook.Flagged = flaggedBox.IsChecked == true;
             hook.FlagReason = hook.Flagged
                 ? (string.IsNullOrWhiteSpace(reasonBox.Text) ? "Manually flagged." : reasonBox.Text!.Trim())
@@ -1163,6 +1284,7 @@ public partial class MainWindow : Window
                 hook.MSILHash = new ILWeaver(method.Body).Hash;
             }
 
+            InvalidatePreview();
             _session.Save();
             SetTabTitle(hook, hook.Name);
             RefreshTree();
@@ -1174,16 +1296,21 @@ public partial class MainWindow : Window
         Button remove = new() { Content = "Remove", Classes = { "danger" } };
         remove.Click += async (_, _) => await RemoveItemAsync(hook);
 
-        TextEditor ilBeforeBox = CreateCodeBox("Select this tab to build the before IL.");
-        TextEditor ilAfterBox = CreateCodeBox("Select this tab to build the after IL.");
-        TextEditor codeBeforeBox = CreateCodeBox("Select this tab to build the before C#.", true);
-        TextEditor codeAfterBox = CreateCodeBox("Select this tab to build the after C#.", true);
-        TextEditor docsBox = CreateCodeBox(BuildDocsPlacement(hook), true);
+        TextEditor ilBeforeBox = CreateCodeBox("Select the IL Before tab to build IL.", zeroBasedLines: true);
+        TextEditor ilAfterBox = CreateCodeBox("Select the IL After tab to build IL.", zeroBasedLines: true);
+        TextEditor codeBeforeBox = CreateCodeBox("Select the C# Before tab to decompile source.", csharp: true);
+        TextEditor codeAfterBox = CreateCodeBox("Select the C# After tab to decompile source.", csharp: true);
+        TextEditor docsBox = CreateCodeBox(BuildDocsPlacement(hook), csharp: true);
 
         TabItem detailsTab = new()
         {
             Header = "Details",
-            Content = new ScrollViewer { Content = form }
+            Content = new ScrollViewer { Content = detailsForm }
+        };
+        TabItem hookTab = new()
+        {
+            Header = "Hook",
+            Content = new ScrollViewer { Content = hookForm }
         };
         TabItem docsTab = new() { Header = "Docs Placement", Content = docsBox };
         TabItem ilBeforeTab = new() { Header = "IL Before", Content = ilBeforeBox };
@@ -1193,92 +1320,156 @@ public partial class MainWindow : Window
 
         TabControl hookTabs = new();
         hookTabs.Items.Add(detailsTab);
+        hookTabs.Items.Add(hookTab);
         hookTabs.Items.Add(ilBeforeTab);
         hookTabs.Items.Add(ilAfterTab);
         hookTabs.Items.Add(codeBeforeTab);
         hookTabs.Items.Add(codeAfterTab);
         hookTabs.Items.Add(docsTab);
 
-        HookPreview? preview = null;
-        Task<HookPreview?>? previewTask = null;
-        HookHighlight? ilHighlight = null;
-        HookHighlight? codeHighlight = null;
-
-        async Task<HookPreview?> LoadPreviewAsync()
+        async Task<HookPreview?> LoadIlPreviewAsync()
         {
             ilBeforeBox.Text = "Building IL preview...";
             ilAfterBox.Text = "Building IL preview...";
-            codeBeforeBox.Text = "Decompiling before source...";
-            codeAfterBox.Text = "Decompiling after source...";
-            StatusText.Text = "Building hook preview...";
+            StatusText.Text = "Building IL preview...";
 
             try
             {
-                HookPreview result = await Task.Run(() => BuildHookPreviewAsync(hook));
-                preview = result;
+                string typeName = typeNameBox.Text?.Trim() ?? hook.TypeName;
+                MethodSignature? signature = selectedSignature;
+                HookPreview result = await Task.Run(() => BuildHookPreviewAsync(
+                    hook,
+                    typeName,
+                    signature,
+                    includeIl: true,
+                    includeSource: false));
+                ilPreview = result;
                 ilBeforeBox.Text = result.ILBefore;
                 ilAfterBox.Text = result.ILAfter;
-                codeBeforeBox.Text = result.CodeBefore;
-                codeAfterBox.Text = result.CodeAfter;
-                if (result.PatchApplied)
-                {
-                    ilHighlight = HookLineHighlighter.AttachDiff(ilAfterBox, result.ILBefore, result.ILAfter, normalizeIl: true);
-                    codeHighlight = HookLineHighlighter.AttachDiff(codeAfterBox, result.CodeBefore, result.CodeAfter);
-                }
-
-                StatusText.Text = $"Built preview for {hook.Name}.";
+                ilHighlight = result.PatchApplied
+                    ? HookLineHighlighter.AttachDiff(ilAfterBox, result.ILBefore, result.ILAfter, normalizeIl: true)
+                    : null;
+                StatusText.Text = $"Built IL preview for {hook.Name}.";
                 return result;
             }
             catch (Exception ex)
             {
-                string message = "Error building hook preview: " + ex;
+                string message = "Error building IL preview: " + ex;
                 ilBeforeBox.Text = message;
                 ilAfterBox.Text = message;
-                codeBeforeBox.Text = message;
-                codeAfterBox.Text = message;
-                StatusText.Text = "Hook preview failed.";
+                StatusText.Text = "IL preview failed.";
                 return null;
             }
         }
 
-        async Task<HookPreview?> EnsurePreviewAsync()
+        async Task<HookPreview?> EnsureIlPreviewAsync()
         {
-            if (preview != null)
+            if (ilPreview != null)
             {
-                return preview;
+                return ilPreview;
             }
 
-            if (previewTask != null)
+            if (ilPreviewTask != null)
             {
-                return await previewTask;
+                return await ilPreviewTask;
             }
 
-            previewTask = LoadPreviewAsync();
+            ilPreviewTask = LoadIlPreviewAsync();
             try
             {
-                return await previewTask;
+                return await ilPreviewTask;
             }
             finally
             {
-                previewTask = null;
+                ilPreviewTask = null;
+            }
+        }
+
+        async Task<HookPreview?> LoadSourcePreviewAsync()
+        {
+            codeBeforeBox.Text = "Decompiling before source...";
+            codeAfterBox.Text = "Decompiling after source...";
+            StatusText.Text = "Decompiling hook source...";
+
+            try
+            {
+                string typeName = typeNameBox.Text?.Trim() ?? hook.TypeName;
+                MethodSignature? signature = selectedSignature;
+                HookPreview result = await Task.Run(() => BuildHookPreviewAsync(
+                    hook,
+                    typeName,
+                    signature,
+                    includeIl: false,
+                    includeSource: true));
+                sourcePreview = result;
+                codeBeforeBox.Text = result.CodeBefore;
+                codeAfterBox.Text = result.CodeAfter;
+                codeHighlight = result.PatchApplied
+                    ? HookLineHighlighter.AttachDiff(codeAfterBox, result.CodeBefore, result.CodeAfter)
+                    : null;
+                StatusText.Text = $"Decompiled source for {hook.Name}.";
+                return result;
+            }
+            catch (Exception ex)
+            {
+                string message = "Error decompiling hook source: " + ex;
+                codeBeforeBox.Text = message;
+                codeAfterBox.Text = message;
+                StatusText.Text = "Source decompilation failed.";
+                return null;
+            }
+        }
+
+        async Task<HookPreview?> EnsureSourcePreviewAsync()
+        {
+            if (sourcePreview != null)
+            {
+                return sourcePreview;
+            }
+
+            if (sourcePreviewTask != null)
+            {
+                return await sourcePreviewTask;
+            }
+
+            sourcePreviewTask = LoadSourcePreviewAsync();
+            try
+            {
+                return await sourcePreviewTask;
+            }
+            finally
+            {
+                sourcePreviewTask = null;
             }
         }
 
         hookTabs.SelectionChanged += (_, _) =>
         {
             if (ReferenceEquals(hookTabs.SelectedItem, detailsTab) ||
+                ReferenceEquals(hookTabs.SelectedItem, hookTab) ||
                 ReferenceEquals(hookTabs.SelectedItem, docsTab))
             {
                 return;
             }
 
-            _ = EnsurePreviewAsync();
+            if (ReferenceEquals(hookTabs.SelectedItem, codeBeforeTab) ||
+                ReferenceEquals(hookTabs.SelectedItem, codeAfterTab))
+            {
+                _ = EnsureSourcePreviewAsync();
+                return;
+            }
+
+            _ = EnsureIlPreviewAsync();
         };
 
         Button jump = new() { Content = "Jump to hook" };
         jump.Click += async (_, _) =>
         {
-            HookPreview? result = await EnsurePreviewAsync();
+            bool useIl = ReferenceEquals(hookTabs.SelectedItem, ilBeforeTab) ||
+                         ReferenceEquals(hookTabs.SelectedItem, ilAfterTab);
+            HookPreview? result = useIl
+                ? await EnsureIlPreviewAsync()
+                : await EnsureSourcePreviewAsync();
             if (result == null)
             {
                 return;
@@ -1290,8 +1481,6 @@ public partial class MainWindow : Window
                 return;
             }
 
-            bool useIl = ReferenceEquals(hookTabs.SelectedItem, ilBeforeTab) ||
-                         ReferenceEquals(hookTabs.SelectedItem, ilAfterTab);
             if (useIl)
             {
                 hookTabs.SelectedItem = ilAfterTab;
@@ -1318,7 +1507,16 @@ public partial class MainWindow : Window
             }
         };
 
-        return BuildEditorLayout(hook.Name, hook.HookTypeName, hookTabs, false, save, jump, remove);
+        Grid editorContent = new()
+        {
+            RowDefinitions = new RowDefinitions("*,Auto")
+        };
+        editorContent.Children.Add(hookTabs);
+        errorText.Margin = new Thickness(0, 8, 0, 0);
+        Grid.SetRow(errorText, 1);
+        editorContent.Children.Add(errorText);
+
+        return BuildEditorLayout(hook.Name, $"{hook.HookTypeName} · {hook.AssemblyName}", editorContent, false, flaggedBox, save, jump, remove);
     }
 
     private Control BuildModifierEditor(Modifier modifier)
@@ -1326,7 +1524,12 @@ public partial class MainWindow : Window
         TextBox nameBox = new() { Text = modifier.Name };
         TextBox typeNameBox = new() { Text = modifier.TypeName };
         TextBox reasonBox = new() { Text = modifier.FlagReason ?? string.Empty };
-        CheckBox flaggedBox = new() { Content = "Flagged", IsChecked = modifier.Flagged };
+        CheckBox flaggedBox = new()
+        {
+            Content = "Flagged",
+            IsChecked = modifier.Flagged,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         CheckBox staticBox = new() { Content = "Static", IsChecked = modifier.TargetExposure.Contains(Exposure.Static) };
         StackPanel exposurePanel = new() { Spacing = 2 };
         List<CheckBox> exposureBoxes = new();
@@ -1356,7 +1559,6 @@ public partial class MainWindow : Window
         form.Children.Add(LabeledControl("Target exposure", exposurePanel));
         form.Children.Add(staticBox);
         form.Children.Add(LabeledControl("Flag reason", reasonBox));
-        form.Children.Add(flaggedBox);
         form.Children.Add(errorText);
 
         Button save = new() { Content = "Save", Classes = { "primary" } };
@@ -1411,7 +1613,7 @@ public partial class MainWindow : Window
         Button remove = new() { Content = "Remove", Classes = { "danger" } };
         remove.Click += async (_, _) => await RemoveItemAsync(modifier);
 
-        return BuildEditorLayout(modifier.Name, modifier.AssemblyName, form, save, remove);
+        return BuildEditorLayout(modifier.Name, modifier.AssemblyName, form, flaggedBox, save, remove);
     }
 
     private Control BuildFieldEditor(Field field)
@@ -1420,7 +1622,12 @@ public partial class MainWindow : Window
         TextBox typeNameBox = new() { Text = field.TypeName };
         TextBox fieldTypeBox = new() { Text = field.FieldType };
         TextBox reasonBox = new() { Text = field.FlagReason ?? string.Empty };
-        CheckBox flaggedBox = new() { Content = "Flagged", IsChecked = field.Flagged };
+        CheckBox flaggedBox = new()
+        {
+            Content = "Flagged",
+            IsChecked = field.Flagged,
+            VerticalAlignment = VerticalAlignment.Center
+        };
         TextBlock errorText = new()
         {
             Foreground = new SolidColorBrush(Color.Parse("#F75464")),
@@ -1433,7 +1640,6 @@ public partial class MainWindow : Window
         form.Children.Add(LabeledControl("Target assembly", ReadOnlyText(field.AssemblyName)));
         form.Children.Add(LabeledControl("Field type", fieldTypeBox));
         form.Children.Add(LabeledControl("Flag reason", reasonBox));
-        form.Children.Add(flaggedBox);
         form.Children.Add(errorText);
 
         Button save = new() { Content = "Save", Classes = { "primary" } };
@@ -1484,7 +1690,7 @@ public partial class MainWindow : Window
         Button remove = new() { Content = "Remove", Classes = { "danger" } };
         remove.Click += async (_, _) => await RemoveItemAsync(field);
 
-        return BuildEditorLayout($"{field.TypeName}::{field.Name}", field.AssemblyName, form, save, remove);
+        return BuildEditorLayout($"{field.TypeName}::{field.Name}", field.AssemblyName, form, flaggedBox, save, remove);
     }
 
     private static Control BuildEditorLayout(string title, string subtitle, Control body, params Control[] actions) =>
@@ -1718,7 +1924,12 @@ public partial class MainWindow : Window
         return root;
     }
 
-    private async Task<HookPreview> BuildHookPreviewAsync(Hook hook)
+    private async Task<HookPreview> BuildHookPreviewAsync(
+        Hook hook,
+        string typeName,
+        MethodSignature? signature,
+        bool includeIl,
+        bool includeSource)
     {
         if (_session.Project == null || _session.ProjectPath == null)
         {
@@ -1726,11 +1937,17 @@ public partial class MainWindow : Window
             return new HookPreview(missingProject, missingProject, missingProject, missingProject, false);
         }
 
+        if (signature == null)
+        {
+            const string missingSignature = "The hook has no method signature.";
+            return new HookPreview(missingSignature, missingSignature, missingSignature, missingSignature, false);
+        }
+
         using AssemblyLoader beforeLoader = new(_session.Project, _session.ProjectPath, deferLoading: true);
         using AssemblyLoader afterLoader = new(_session.Project, _session.ProjectPath, deferLoading: true);
 
-        Mono.Cecil.MethodDefinition? beforeMethod = beforeLoader.GetMethod(hook.AssemblyName, hook.TypeName, hook.Signature);
-        Mono.Cecil.MethodDefinition? afterMethod = afterLoader.GetMethod(hook.AssemblyName, hook.TypeName, hook.Signature);
+        Mono.Cecil.MethodDefinition? beforeMethod = beforeLoader.GetMethod(hook.AssemblyName, typeName, signature);
+        Mono.Cecil.MethodDefinition? afterMethod = afterLoader.GetMethod(hook.AssemblyName, typeName, signature);
         if (beforeMethod?.HasBody != true || afterMethod?.HasBody != true)
         {
             const string missingMethod = "The target method was not found or has no body.";
@@ -1754,20 +1971,27 @@ public partial class MainWindow : Window
             System.Diagnostics.Debug.WriteLine($"ApplyPatch threw: {ex}");
         }
 
-        string ilBefore = beforeWeaver.ToString();
-        string ilAfter = patchApplied
-            ? afterWeaver.ToString()
-            : $"Failed to apply patch for '{hook.Name}'.";
+        string ilBefore = includeIl ? beforeWeaver.ToString() : string.Empty;
+        string ilAfter = includeIl
+            ? (patchApplied ? afterWeaver.ToString() : $"Failed to apply patch for '{hook.Name}'.")
+            : string.Empty;
 
-        Task<string> beforeTask = hook.BaseHook == null
-            ? Decompiler.GetSourceCode(beforeMethod)
-            : Decompiler.GetSourceCode(beforeMethod, beforeWeaver);
-        Task<string> afterTask = patchApplied
-            ? Decompiler.GetSourceCode(afterMethod, afterWeaver)
-            : Task.FromResult(ilAfter);
+        string codeBefore = string.Empty;
+        string codeAfter = string.Empty;
+        if (includeSource)
+        {
+            Task<string> beforeTask = hook.BaseHook == null
+                ? Decompiler.GetSourceCode(beforeMethod)
+                : Decompiler.GetSourceCode(beforeMethod, beforeWeaver);
+            Task<string> afterTask = patchApplied
+                ? Decompiler.GetSourceCode(afterMethod, afterWeaver)
+                : Task.FromResult(ilAfter.Length == 0 ? $"Failed to apply patch for '{hook.Name}'." : ilAfter);
 
-        string codeBefore = await beforeTask.ConfigureAwait(false);
-        string codeAfter = await afterTask.ConfigureAwait(false);
+            string[] source = await Task.WhenAll(beforeTask, afterTask).ConfigureAwait(false);
+            codeBefore = source[0];
+            codeAfter = source[1];
+        }
+
         return new HookPreview(ilBefore, ilAfter, codeBefore, codeAfter, patchApplied);
     }
 
@@ -1795,7 +2019,7 @@ public partial class MainWindow : Window
             : code;
     }
 
-    private TextEditor CreateCodeBox(string text, bool csharp = false)
+    private TextEditor CreateCodeBox(string text, bool csharp = false, bool zeroBasedLines = false)
     {
         TextEditor editor = new()
         {
@@ -1809,6 +2033,24 @@ public partial class MainWindow : Window
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
+
+        if (zeroBasedLines)
+        {
+            ObservableCollection<Control> margins = editor.TextArea.LeftMargins;
+            for (int i = 0; i < margins.Count; i++)
+            {
+                if (margins[i] is LineNumberMargin lineNumberMargin)
+                {
+                    ZeroBasedLineNumberMargin replacement = new()
+                    {
+                        MinWidthInDigits = lineNumberMargin.MinWidthInDigits
+                    };
+                    replacement.SetValue(TextBlock.ForegroundProperty, editor.LineNumbersForeground);
+                    margins[i] = replacement;
+                    break;
+                }
+            }
+        }
 
         if (csharp)
         {
@@ -2441,7 +2683,56 @@ public partial class MainWindow : Window
             StatusText.Text = status;
         }
 
+        if (!busy)
+        {
+            EndLogProgress();
+        }
+
         UpdateActionState();
+    }
+
+    private void ShowPatchLog()
+    {
+        LogTabs.SelectedItem = PatchLogTab;
+    }
+
+    private void BeginLogProgress(string label)
+    {
+        _logProgressLabel = label;
+        ShowPatchLog();
+        PatchProgressPanel.IsVisible = true;
+        PatchProgressText.Text = label;
+        PatchProgressBar.IsIndeterminate = true;
+        PatchProgressBar.Maximum = 1;
+        PatchProgressBar.Value = 0;
+    }
+
+    private void ReportLogProgress(int current, int total)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ReportLogProgress(current, total));
+            return;
+        }
+
+        PatchProgressPanel.IsVisible = true;
+        PatchProgressBar.IsIndeterminate = total <= 0;
+        int maximum = Math.Max(1, total);
+        PatchProgressBar.Maximum = maximum;
+        PatchProgressBar.Value = Math.Clamp(current, 0, maximum);
+        PatchProgressText.Text = total > 0
+            ? $"{_logProgressLabel} {current}/{total}"
+            : _logProgressLabel;
+    }
+
+    private void EndLogProgress()
+    {
+        PatchProgressPanel.IsVisible = false;
+        PatchProgressBar.IsIndeterminate = true;
+        PatchProgressBar.Maximum = 1;
+        PatchProgressBar.Value = 0;
+        PatchProgressText.Text = string.Empty;
+        _logProgressLabel = string.Empty;
     }
 
     private void UpdateActionState()
@@ -2462,6 +2753,42 @@ public partial class MainWindow : Window
         }
 
         LogList.Items.Add(message);
+        LogList.ScrollIntoView(message);
+    }
+
+    private async void CopyLogSelected_Click(object? sender, RoutedEventArgs e)
+    {
+        List<string> lines = LogList.SelectedItems?.OfType<string>().ToList() ?? new List<string>();
+        if (lines.Count == 0)
+        {
+            lines = LogList.Items.OfType<string>().ToList();
+        }
+
+        await SetClipboardTextAsync(string.Join(Environment.NewLine, lines));
+    }
+
+    private async void CopyLogAll_Click(object? sender, RoutedEventArgs e)
+    {
+        await SetClipboardTextAsync(string.Join(Environment.NewLine, LogList.Items.OfType<string>()));
+    }
+
+    private void ClearLog_Click(object? sender, RoutedEventArgs e)
+    {
+        LogList.Items.Clear();
+    }
+
+    private async Task SetClipboardTextAsync(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard != null)
+        {
+            await clipboard.SetTextAsync(text);
+        }
     }
 
     private void OnEngineLog(string message) => AppendLog(message);

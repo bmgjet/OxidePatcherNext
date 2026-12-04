@@ -550,6 +550,7 @@ namespace Oxide.Patcher.Hooks
 
                         typeType = generic;
                     }
+                    typeType = RemapCoreLibType(method.Module, typeType);
                     Instruction = Instruction.Create(opcode, method.Module.Import(typeType));
                     break;
 
@@ -562,10 +563,18 @@ namespace Oxide.Patcher.Hooks
         private TypeDefinition GetType(string assemblyName, string typeName, Patching.Patcher patcher)
         {
             string targetDir = patcher != null ? patcher.PatchProject.TargetDirectory : (PatcherContext.CurrentProject).TargetDirectory;
-            DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
-            resolver.AddSearchDirectory(targetDir);
-            string filename = Path.Combine(targetDir, assemblyName.Replace(".dll", "") + ".dll");
-            AssemblyDefinition assem = AssemblyDefinition.ReadAssembly(filename, new ReaderParameters { AssemblyResolver = resolver });
+            PatcherAssemblyResolver resolver = new(targetDir);
+            string simpleName = assemblyName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                ? assemblyName[..^4]
+                : assemblyName;
+            if (string.Equals(simpleName, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(simpleName, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(simpleName, "netstandard", StringComparison.OrdinalIgnoreCase))
+            {
+                simpleName = "System.Private.CoreLib";
+            }
+
+            AssemblyDefinition assem = resolver.Resolve(new AssemblyNameReference(simpleName, new Version(0, 0, 0, 0)));
             if (assem == null)
             {
                 ShowMessage($"The Assembly '{assemblyName}' for '{Name}' could not be found!", "Missing Assembly", patcher);
@@ -641,13 +650,19 @@ namespace Oxide.Patcher.Hooks
 
             string targetDir = patcher != null ? patcher.PatchProject.TargetDirectory : (PatcherContext.CurrentProject).TargetDirectory;
 
-            DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
-            resolver.AddSearchDirectory(targetDir);
+            PatcherAssemblyResolver resolver = new(targetDir);
 
             string assemblyNameWithoutExtension = Path.GetFileNameWithoutExtension(assemblyName);
             if (string.Equals(assemblyNameWithoutExtension, "Oxide.Core", StringComparison.OrdinalIgnoreCase))
             {
                 return PatcherContext.OxideAssembly;
+            }
+
+            if (string.Equals(assemblyNameWithoutExtension, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(assemblyNameWithoutExtension, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(assemblyNameWithoutExtension, "netstandard", StringComparison.OrdinalIgnoreCase))
+            {
+                return resolver.Resolve(new AssemblyNameReference("System.Private.CoreLib", new Version(0, 0, 0, 0)));
             }
 
             string assemblyNameWithoutExtensionOriginal = assemblyNameWithoutExtension + "_Original";
@@ -658,7 +673,45 @@ namespace Oxide.Patcher.Hooks
 
             string file = $"{assemblyNameWithoutExtension}{Path.GetExtension(assemblyName)}";
             string filename = Path.Combine(targetDir, file);
-            return AssemblyDefinition.ReadAssembly(filename, new ReaderParameters { AssemblyResolver = resolver });
+            if (File.Exists(filename))
+            {
+                return AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(filename)),
+                    new ReaderParameters { AssemblyResolver = resolver });
+            }
+
+            return resolver.Resolve(new AssemblyNameReference(assemblyNameWithoutExtension, new Version(0, 0, 0, 0)));
+        }
+
+        private static TypeReference RemapCoreLibType(ModuleDefinition module, TypeReference type)
+        {
+            if (type.Scope is not AssemblyNameReference scope ||
+                !string.Equals(scope.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
+            {
+                return type;
+            }
+
+            return type.FullName switch
+            {
+                "System.Boolean" => module.TypeSystem.Boolean,
+                "System.Byte" => module.TypeSystem.Byte,
+                "System.SByte" => module.TypeSystem.SByte,
+                "System.Char" => module.TypeSystem.Char,
+                "System.Int16" => module.TypeSystem.Int16,
+                "System.UInt16" => module.TypeSystem.UInt16,
+                "System.Int32" => module.TypeSystem.Int32,
+                "System.UInt32" => module.TypeSystem.UInt32,
+                "System.Int64" => module.TypeSystem.Int64,
+                "System.UInt64" => module.TypeSystem.UInt64,
+                "System.Single" => module.TypeSystem.Single,
+                "System.Double" => module.TypeSystem.Double,
+                "System.String" => module.TypeSystem.String,
+                "System.Object" => module.TypeSystem.Object,
+                "System.IntPtr" => module.TypeSystem.IntPtr,
+                "System.UIntPtr" => module.TypeSystem.UIntPtr,
+                "System.TypedReference" => module.TypeSystem.TypedReference,
+                "System.Void" => module.TypeSystem.Void,
+                _ => type
+            };
         }
     }
 }

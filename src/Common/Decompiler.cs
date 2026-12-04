@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -33,6 +34,9 @@ public static class Decompiler
 
     private static readonly ConcurrentDictionary<string, CachingAssemblyResolver> ResolverCache = new(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly object EmbeddedAssemblyLock = new();
+    private static string? _embeddedAssemblyDirectory;
+
     internal static IAssemblyResolver GetResolver(string targetDirectory, MetadataFile mainFile)
     {
         string? targetFramework = mainFile.DetectTargetFrameworkId();
@@ -56,16 +60,75 @@ public static class Decompiler
             dir));
     }
 
+    private static string GetEmbeddedAssemblyDirectory()
+    {
+        lock (EmbeddedAssemblyLock)
+        {
+            if (_embeddedAssemblyDirectory != null)
+            {
+                return _embeddedAssemblyDirectory;
+            }
+
+            string directory = Path.Combine(Path.GetTempPath(), "Oxide.Patcher", "embedded");
+            Directory.CreateDirectory(directory);
+
+            var assembly = typeof(Decompiler).Assembly;
+            foreach (string resourceName in assembly.GetManifestResourceNames())
+            {
+                if (!resourceName.StartsWith("Oxide.Patcher.Assets.", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string fileName = GetEmbeddedFileName(resourceName);
+                if (!fileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                using Stream? resource = assembly.GetManifestResourceStream(resourceName);
+                if (resource == null)
+                {
+                    continue;
+                }
+
+                using FileStream file = File.Create(Path.Combine(directory, fileName));
+                resource.CopyTo(file);
+            }
+
+            _embeddedAssemblyDirectory = directory;
+            return directory;
+        }
+    }
+
+    private static string GetEmbeddedFileName(string resourceName)
+    {
+        const string assemblyPrefix = "Oxide.Patcher.Assets.";
+        string relativeName = resourceName[assemblyPrefix.Length..];
+
+        if (relativeName.StartsWith("OxideRuntime.", StringComparison.Ordinal))
+        {
+            return relativeName["OxideRuntime.".Length..];
+        }
+
+        if (relativeName.StartsWith("OxideBootstrap.", StringComparison.Ordinal))
+        {
+            return relativeName["OxideBootstrap.".Length..];
+        }
+
+        return relativeName;
+    }
+
     private sealed class CachingAssemblyResolver : IAssemblyResolver
     {
         private readonly UniversalAssemblyResolver _inner;
-        private readonly string _targetDirectory;
+        private readonly string[] _searchDirectories;
         private readonly ConcurrentDictionary<string, MetadataFile> _cache = new();
 
         public CachingAssemblyResolver(UniversalAssemblyResolver inner, string targetDirectory)
         {
             _inner = inner;
-            _targetDirectory = targetDirectory;
+            _searchDirectories = GetSearchDirectories(targetDirectory);
         }
 
         public MetadataFile Resolve(IAssemblyReference reference) =>
@@ -98,29 +161,96 @@ public static class Decompiler
 
         private string? FindAssembly(string name)
         {
-            string runtimeDirectory = RuntimeEnvironment.GetRuntimeDirectory();
-            string[] searchDirectories =
+            foreach (string directory in _searchDirectories)
             {
-                _targetDirectory,
-                runtimeDirectory,
-                AppContext.BaseDirectory
-            };
-
-            foreach (string directory in searchDirectories)
-            {
-                if (string.IsNullOrWhiteSpace(directory))
+                foreach (string extension in new[] { ".dll", ".exe" })
                 {
-                    continue;
-                }
-
-                string candidate = Path.Combine(directory, $"{name}.dll");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
+                    string candidate = Path.Combine(directory, name + extension);
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
                 }
             }
 
             return null;
+        }
+
+        private static string[] GetSearchDirectories(string targetDirectory)
+        {
+            List<string> directories = new();
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+            void Add(string? directory)
+            {
+                if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+                {
+                    return;
+                }
+
+                string fullPath = Path.GetFullPath(directory);
+                if (seen.Add(fullPath))
+                {
+                    directories.Add(fullPath);
+                }
+            }
+
+            Add(targetDirectory);
+
+            void AddOxideDirectories(string? root)
+            {
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    return;
+                }
+
+                Add(Path.Combine(root, "oxide", ".oxide"));
+                Add(Path.Combine(root, "oxide"));
+            }
+
+            AddOxideDirectories(targetDirectory);
+
+            string fullTargetDirectory = Path.GetFullPath(targetDirectory);
+            string? parentDirectory = Path.GetDirectoryName(fullTargetDirectory);
+            if (!string.Equals(parentDirectory, fullTargetDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                AddOxideDirectories(parentDirectory);
+            }
+
+            foreach (string sharedRoot in new[]
+                     {
+                         Path.Combine(targetDirectory, "shared"),
+                         Path.Combine(targetDirectory, "win-x64", "shared"),
+                         Path.Combine(targetDirectory, "runtime", "shared")
+                     })
+            {
+                if (!Directory.Exists(sharedRoot))
+                {
+                    continue;
+                }
+
+                foreach (string runtimeRoot in Directory.EnumerateDirectories(sharedRoot))
+                {
+                    foreach (string versionDirectory in Directory.EnumerateDirectories(runtimeRoot)
+                                 .OrderByDescending(directory => GetRuntimeVersion(directory)))
+                    {
+                        Add(versionDirectory);
+                    }
+                }
+            }
+
+            Add(GetEmbeddedAssemblyDirectory());
+            Add(RuntimeEnvironment.GetRuntimeDirectory());
+            Add(AppContext.BaseDirectory);
+
+            return directories.ToArray();
+        }
+
+        private static Version GetRuntimeVersion(string directory)
+        {
+            return Version.TryParse(Path.GetFileName(directory), out Version? version)
+                ? version
+                : new Version(0, 0);
         }
     }
 

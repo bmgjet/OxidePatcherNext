@@ -125,8 +125,22 @@ namespace Oxide.Patcher.Patching.OxideDefinitions
                 return PatcherContext.OxideAssembly;
             }
 
-            string targetAssembly = Path.Combine(project.TargetDirectory, $"{name}.dll");
-            return File.Exists(targetAssembly) ? AssemblyDefinition.ReadAssembly(targetAssembly) : null;
+            if (string.Equals(name, "mscorlib", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "System.Runtime", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "netstandard", StringComparison.OrdinalIgnoreCase))
+            {
+                name = "System.Private.CoreLib";
+            }
+
+            try
+            {
+                return new PatcherAssemblyResolver(project.TargetDirectory)
+                    .Resolve(new AssemblyNameReference(name, new Version(0, 0, 0, 0)));
+            }
+            catch (AssemblyResolutionException)
+            {
+                return null;
+            }
         }
     }
 }

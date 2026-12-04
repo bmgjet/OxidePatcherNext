@@ -10,13 +10,6 @@ using System.Threading.Tasks;
 
 namespace Oxide.Patcher.Ui;
 
-internal enum RustServerBranch
-{
-    Public,
-    Staging,
-    Aux01
-}
-
 internal static class SteamCmdUpdater
 {
     private const int RustDedicatedAppId = 258550;
@@ -28,22 +21,16 @@ internal static class SteamCmdUpdater
             "OxidePatcherNext",
             "steamcmd");
 
-    public static IReadOnlyList<RustServerBranch> Branches { get; } =
-        new[] { RustServerBranch.Public, RustServerBranch.Staging, RustServerBranch.Aux01 };
-
-    public static string BranchName(RustServerBranch branch) => branch switch
+    public static string NormalizeBranch(string? branch)
     {
-        RustServerBranch.Staging => "staging",
-        RustServerBranch.Aux01 => "aux01",
-        _ => "public"
-    };
+        string value = branch?.Trim() ?? string.Empty;
+        if (value.Length == 0 || string.Equals(value, "public", StringComparison.OrdinalIgnoreCase))
+        {
+            return "public";
+        }
 
-    public static RustServerBranch ParseBranch(string? branch) =>
-        string.Equals(branch, "staging", StringComparison.OrdinalIgnoreCase)
-            ? RustServerBranch.Staging
-            : string.Equals(branch, "aux01", StringComparison.OrdinalIgnoreCase)
-                ? RustServerBranch.Aux01
-                : RustServerBranch.Public;
+        return value;
+    }
 
     public static string? FindSteamCmd()
     {
@@ -128,8 +115,9 @@ internal static class SteamCmdUpdater
         }
     }
 
-    public static IReadOnlyList<string> BuildArguments(string installDirectory, RustServerBranch branch)
+    public static IReadOnlyList<string> BuildArguments(string installDirectory, string? branch)
     {
+        string normalizedBranch = NormalizeBranch(branch);
         List<string> arguments = new()
         {
             "+force_install_dir",
@@ -140,10 +128,10 @@ internal static class SteamCmdUpdater
             RustDedicatedAppId.ToString()
         };
 
-        if (branch != RustServerBranch.Public)
+        if (!string.Equals(normalizedBranch, "public", StringComparison.OrdinalIgnoreCase))
         {
             arguments.Add("-beta");
-            arguments.Add(BranchName(branch));
+            arguments.Add(normalizedBranch);
         }
 
         arguments.Add("validate");
@@ -151,7 +139,7 @@ internal static class SteamCmdUpdater
         return arguments;
     }
 
-    public static string BuildDisplayCommand(string steamCmdPath, string installDirectory, RustServerBranch branch)
+    public static string BuildDisplayCommand(string steamCmdPath, string installDirectory, string? branch)
     {
         IEnumerable<string> arguments = new[] { steamCmdPath }.Concat(BuildArguments(installDirectory, branch));
         return string.Join(" ", arguments.Select(Quote));
@@ -160,7 +148,7 @@ internal static class SteamCmdUpdater
     public static async Task<int> UpdateAsync(
         string steamCmdPath,
         string installDirectory,
-        RustServerBranch branch,
+        string? branch,
         Action<string> log,
         CancellationToken cancellationToken)
     {
