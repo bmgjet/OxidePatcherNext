@@ -4,7 +4,7 @@
 
 # Oxide Patcher
 
-[Download the latest release](https://github.com/bmgjet/OxidePatcherNext/releases/latest) · [Open the repository](https://github.com/bmgjet/OxidePatcherNext) · [Report an issue](https://github.com/bmgjet/OxidePatcherNext/issues)
+[Download the latest release](https://github.com/bmgjet/OxidePatcherNext/releases/latest) · [Changelog](CHANGELOG.md) · [Open the repository](https://github.com/bmgjet/OxidePatcherNext) · [Report an issue](https://github.com/bmgjet/OxidePatcherNext/issues)
 
 Oxide Patcher is a standalone Windows desktop tool for inspecting, hooking, verifying, and patching Rust server assemblies. It is a rebuilt Avalonia edition of the Oxide Patcher, targeting .NET 11 and supporting both the legacy Unity server layout and Ferrite, with a clean, self-contained single-file executable.
 

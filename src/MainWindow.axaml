@@ -11,6 +11,7 @@
     <Menu Grid.Row="0">
       <MenuItem Header="_File">
         <MenuItem Header="_Open Project..." Click="OpenProject_Click" />
+        <MenuItem Header="Github _Opj..." Click="GithubOpj_Click" />
         <MenuItem Header="_Save" Click="Save_Click" />
         <MenuItem Header="Save _As..." Click="SaveAs_Click" />
         <Separator />
@@ -31,6 +32,7 @@
         <MenuItem Header="Browse _Assemblies..." Click="BrowseTypes_Click" />
         <MenuItem Header="Search _Hooks..." Click="SearchHooks_Click" />
         <MenuItem Header="Find _Method..." Click="FindMethod_Click" />
+        <MenuItem Header="Raw _Editor..." Click="RawEditor_Click" />
       </MenuItem>
       <MenuItem Header="_Help">
         <MenuItem Header="_About" Click="About_Click" />

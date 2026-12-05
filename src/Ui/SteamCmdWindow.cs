@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,10 +32,16 @@ internal sealed class SteamCmdWindow : Window
     private readonly bool _canSwitchProject;
     private readonly TextBox _steamCmdBox = new();
     private readonly TextBox _installBox = new();
-    private readonly TextBox _branchBox = new();
+    private readonly ComboBox _branchBox = new()
+    {
+        IsEditable = true,
+        ItemsSource = new[] { "public", "staging", "new-engine" },
+        PlaceholderText = "public, staging, new-engine, or another Steam beta branch"
+    };
     private readonly TextBox _previewBox = new();
     private readonly ListBox _logList = new();
     private readonly TextBlock _statusText = new();
+    private readonly TextBlock _metricsText = new();
     private readonly ProgressBar _progressBar = new()
     {
         Minimum = 0,
@@ -46,13 +54,20 @@ internal sealed class SteamCmdWindow : Window
     private static readonly Regex SteamProgressPattern = new(
         @"progress:\s*([0-9]+(?:\.[0-9]+)?)\s*\(([0-9,]+)\s*/\s*([0-9,]+)\)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private readonly DispatcherTimer _diskTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly Stopwatch _metricsClock = new();
     private readonly CheckBox _useManagedCheck = new();
     private readonly Button _startButton = new() { Content = "Start Update", Classes = { "primary" } };
     private readonly Button _cancelButton = new() { Content = "Cancel Update" };
     private CancellationTokenSource? _runningCts;
     private string? _managedDirectory;
+    private string? _measuringDirectory;
     private int _exitCode;
     private bool _completed;
+    private bool _diskSampleRunning;
+    private long _lastDiskBytes;
+    private double _lastDiskSeconds;
+    private double _diskBytesPerSecond;
 
     public SteamCmdWindow(PatcherSettings settings, string? currentManagedDirectory, bool canSwitchProject)
     {
@@ -77,11 +92,23 @@ internal sealed class SteamCmdWindow : Window
         _branchBox.Text = SteamCmdUpdater.NormalizeBranch(settings.SteamBranch);
         _steamCmdBox.TextChanged += (_, _) => UpdatePreview();
         _installBox.TextChanged += (_, _) => UpdatePreview();
-        _branchBox.TextChanged += (_, _) => UpdatePreview();
+        _branchBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ComboBox.TextProperty)
+            {
+                UpdatePreview();
+            }
+        };
+        _branchBox.SelectionChanged += (_, _) => UpdatePreview();
         _startButton.Click += async (_, _) => await StartUpdateAsync();
         _cancelButton.Click += (_, _) => _runningCts?.Cancel();
+        _diskTimer.Tick += async (_, _) => await SampleDiskUsageAsync();
         Closing += (_, _) => _runningCts?.Cancel();
-        Closed += (_, _) => SaveSettings();
+        Closed += (_, _) =>
+        {
+            _diskTimer.Stop();
+            SaveSettings();
+        };
         UpdatePreview();
         SetRunning(false);
         if (!File.Exists(_steamCmdBox.Text))
@@ -116,7 +143,7 @@ internal sealed class SteamCmdWindow : Window
         });
         heading.Children.Add(new TextBlock
         {
-            Text = "Run SteamCMD for Rust Dedicated on public or any typed Steam beta branch.",
+            Text = "Run SteamCMD for Rust Dedicated on public, staging, new-engine, or any typed Steam beta branch.",
             Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"))
         });
         root.Children.Add(heading);
@@ -137,7 +164,6 @@ internal sealed class SteamCmdWindow : Window
         Grid.SetRow(branchLabel, 2);
         form.Children.Add(branchLabel);
         _branchBox.Margin = new Thickness(0, 0, 0, 8);
-        _branchBox.Watermark = "public, staging, aux01, or another Steam beta branch";
         Grid.SetRow(_branchBox, 2);
         Grid.SetColumn(_branchBox, 1);
         Grid.SetColumnSpan(_branchBox, 2);
@@ -190,8 +216,13 @@ internal sealed class SteamCmdWindow : Window
         StackPanel progressPanel = new() { Spacing = 6, Margin = new Thickness(0, 8, 0, 10) };
         _statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
         _statusText.TextWrapping = TextWrapping.Wrap;
+        _metricsText.Foreground = new SolidColorBrush(Color.Parse("#E0A956"));
+        _metricsText.FontFamily = new FontFamily("Cascadia Mono, Consolas, DejaVu Sans Mono, monospace");
+        _metricsText.FontSize = 12;
+        _metricsText.IsVisible = false;
         progressPanel.Children.Add(_statusText);
         progressPanel.Children.Add(_progressBar);
+        progressPanel.Children.Add(_metricsText);
         Grid.SetRow(progressPanel, 5);
         root.Children.Add(progressPanel);
 
@@ -355,6 +386,7 @@ internal sealed class SteamCmdWindow : Window
         _progressBar.Value = 0;
         SetRunning(true);
         _statusText.Text = $"Updating Rust server ({SelectedBranch})...";
+        StartTransferMetrics(install);
 
         try
         {
@@ -367,7 +399,7 @@ internal sealed class SteamCmdWindow : Window
                 UpdatePreview();
             }
 
-        _statusText.Text = $"Updating Rust server ({SelectedBranch})...";
+            _statusText.Text = $"Updating Rust server ({SelectedBranch})...";
             _progressBar.IsIndeterminate = true;
             _progressBar.Value = 0;
             _exitCode = await SteamCmdUpdater.UpdateAsync(
@@ -406,6 +438,7 @@ internal sealed class SteamCmdWindow : Window
         }
         finally
         {
+            StopTransferMetrics();
             SetRunning(false);
             _runningCts?.Dispose();
             _runningCts = null;
@@ -444,11 +477,13 @@ internal sealed class SteamCmdWindow : Window
         if (running)
         {
             _progressBar.IsVisible = true;
+            _metricsText.IsVisible = true;
         }
         else if (!_completed)
         {
             _progressBar.IsVisible = false;
             _progressBar.IsIndeterminate = false;
+            _metricsText.IsVisible = false;
         }
     }
 
@@ -483,6 +518,114 @@ internal sealed class SteamCmdWindow : Window
         _progressBar.IsIndeterminate = false;
         _progressBar.Value = Math.Clamp(percent, 0, 100);
         _statusText.Text = $"Updating Rust server ({SelectedBranch})... {percent:0.#}%";
+    }
+
+    private void StartTransferMetrics(string installDirectory)
+    {
+        _measuringDirectory = installDirectory;
+        _metricsClock.Restart();
+        _lastDiskBytes = -1;
+        _lastDiskSeconds = 0;
+        _diskBytesPerSecond = 0;
+        _diskTimer.Start();
+        UpdateMetricsText();
+    }
+
+    private void StopTransferMetrics()
+    {
+        _diskTimer.Stop();
+        _measuringDirectory = null;
+    }
+
+    private async Task SampleDiskUsageAsync()
+    {
+        if (_diskSampleRunning || _runningCts == null || string.IsNullOrWhiteSpace(_measuringDirectory))
+        {
+            return;
+        }
+
+        _diskSampleRunning = true;
+        string directory = _measuringDirectory!;
+        CancellationToken token = _runningCts.Token;
+        try
+        {
+            long bytes = await Task.Run(() => GetDirectorySize(directory), token);
+            double now = _metricsClock.Elapsed.TotalSeconds;
+            if (_lastDiskBytes >= 0 && bytes >= _lastDiskBytes && now > _lastDiskSeconds)
+            {
+                double instant = (bytes - _lastDiskBytes) / (now - _lastDiskSeconds);
+                _diskBytesPerSecond = _diskBytesPerSecond <= 0
+                    ? instant
+                    : (_diskBytesPerSecond * 0.65) + (instant * 0.35);
+            }
+
+            _lastDiskBytes = bytes;
+            _lastDiskSeconds = now;
+            UpdateMetricsText();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _diskSampleRunning = false;
+        }
+    }
+
+    private static long GetDirectorySize(string directory)
+    {
+        long bytes = 0;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    bytes += new FileInfo(file).Length;
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        catch (DirectoryNotFoundException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return bytes;
+    }
+
+    private void UpdateMetricsText()
+    {
+        _metricsText.Text = $"Disk {FormatRate(_diskBytesPerSecond)}";
+    }
+
+    private static string FormatRate(double bytesPerSecond)
+    {
+        if (bytesPerSecond < 0 || double.IsNaN(bytesPerSecond) || double.IsInfinity(bytesPerSecond))
+        {
+            bytesPerSecond = 0;
+        }
+
+        string[] units = { "B/s", "KB/s", "MB/s", "GB/s" };
+        double value = bytesPerSecond;
+        int unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return $"{value:0.0} {units[unit]}";
     }
 
     private void CloseWithResult()

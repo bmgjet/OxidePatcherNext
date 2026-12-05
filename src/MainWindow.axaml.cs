@@ -14,11 +14,13 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Editing;
 using AvaloniaEdit.TextMate;
 using Mono.Cecil;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Oxide.Patcher.Common;
 using Oxide.Patcher.Docs;
 using Oxide.Patcher.Fields;
@@ -34,6 +36,7 @@ namespace Oxide.Patcher;
 public partial class MainWindow : Window
 {
     private static readonly RegistryOptions TextMateRegistry = new(ThemeName.DarkPlus);
+    private const string RawEditorKey = "raw-project-editor";
     private readonly PatcherSession _session = new();
     private readonly PatcherSettings _settings;
     private readonly Dictionary<object, TabEntry> _tabs = new();
@@ -51,6 +54,7 @@ public partial class MainWindow : Window
         SearchBox.TextChanged += (_, _) => RefreshTree();
         FlaggedOnlyCheck.IsCheckedChanged += (_, _) => RefreshTree();
         ObjectTree.SelectionChanged += ObjectTree_SelectionChanged;
+        ObjectTree.AddHandler(PointerPressedEvent, ObjectTree_PointerPressed, RoutingStrategies.Tunnel);
         FlaggedList.SelectionChanged += FlaggedList_SelectionChanged;
         PatcherContext.LogMessage += OnEngineLog;
         PatcherContext.ErrorReported += OnEngineError;
@@ -170,6 +174,23 @@ public partial class MainWindow : Window
         {
             await OpenProjectAsync(files[0].Path.LocalPath);
         }
+    }
+
+    private async void GithubOpj_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        string? path = await GithubOpjWindow.ShowAsync(this);
+        if (path == null)
+        {
+            return;
+        }
+
+        AppendLog($"Downloaded GitHub project: {path}");
+        await OpenProjectAsync(path);
     }
 
     private void Save_Click(object? sender, RoutedEventArgs e)
@@ -587,6 +608,306 @@ public partial class MainWindow : Window
         await OpenMethodTabAsync(lookup);
     }
 
+    private async void RawEditor_Click(object? sender, RoutedEventArgs e)
+    {
+        await OpenRawEditorAsync();
+    }
+
+    private async Task OpenRawEditorAsync()
+    {
+        if (_session.Project == null || _session.ProjectPath == null)
+        {
+            await MessageDialog.ShowAsync(this, "Open a project before using the raw editor.", "No project", true);
+            return;
+        }
+
+        if (_tabs.TryGetValue(RawEditorKey, out TabEntry? existing))
+        {
+            EditorTabs.SelectedItem = existing.Tab;
+            return;
+        }
+
+        string path = _session.ProjectPath;
+        string text;
+        try
+        {
+            text = await File.ReadAllTextAsync(path);
+        }
+        catch (Exception ex)
+        {
+            await MessageDialog.ShowAsync(this, ex.Message, "Read project failed", true);
+            return;
+        }
+
+        OpenTab(RawEditorKey, $"Raw OPJ - {Path.GetFileName(path)}", BuildRawProjectEditor(text));
+        StatusText.Text = $"Editing raw project JSON for {path}.";
+        AppendLog($"Opened raw project JSON: {path}");
+    }
+
+    private Control BuildRawProjectEditor(string jsonText)
+    {
+        TextBox searchBox = new() { Watermark = "Find in project JSON" };
+        Button findButton = new() { Content = "Find Next" };
+        TextBox lineBox = new() { Watermark = "Line", Width = 90 };
+        Button goToLineButton = new() { Content = "Go to Line" };
+        int lastErrorLine = 0;
+        TextBlock statusText = new()
+        {
+            Text = "Edit the project JSON directly, then validate or save. Saving reloads the project.",
+            Foreground = new SolidColorBrush(Color.Parse("#9CA0A8")),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 8, 0, 0)
+        };
+
+        TextEditor editor = CreateCodeBox(jsonText, json: true);
+        editor.IsReadOnly = false;
+        editor.MinHeight = 300;
+
+        Grid searchBar = new()
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        searchBox.Margin = new Thickness(0, 0, 8, 0);
+        searchBar.Children.Add(searchBox);
+        Grid.SetColumn(findButton, 1);
+        searchBar.Children.Add(findButton);
+        lineBox.Margin = new Thickness(8, 0, 8, 0);
+        Grid.SetColumn(lineBox, 2);
+        searchBar.Children.Add(lineBox);
+        Grid.SetColumn(goToLineButton, 3);
+        searchBar.Children.Add(goToLineButton);
+
+        void GoToRequestedLine()
+        {
+            if (int.TryParse(lineBox.Text?.Trim(), out int lineNumber))
+            {
+                GoToRawLine(editor, lineNumber, statusText);
+            }
+            else
+            {
+                statusText.Text = "Enter a valid line number.";
+                statusText.Foreground = new SolidColorBrush(Color.Parse("#E0A956"));
+                lineBox.Focus();
+            }
+        }
+
+        Grid body = new()
+        {
+            RowDefinitions = new RowDefinitions("Auto,*,Auto")
+        };
+        body.Children.Add(searchBar);
+        Grid.SetRow(editor, 1);
+        body.Children.Add(editor);
+        Grid.SetRow(statusText, 2);
+        body.Children.Add(statusText);
+
+        findButton.Click += (_, _) => FindNextRawMatch(editor, searchBox, statusText);
+        searchBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                FindNextRawMatch(editor, searchBox, statusText);
+            }
+        };
+        goToLineButton.Click += (_, _) => GoToRequestedLine();
+        lineBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                GoToRequestedLine();
+            }
+        };
+        statusText.DoubleTapped += (_, _) =>
+        {
+            if (lastErrorLine > 0)
+            {
+                GoToRawLine(editor, lastErrorLine, statusText);
+            }
+        };
+
+        Button validate = new() { Content = "Validate" };
+        validate.Click += (_, _) =>
+        {
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
+            if (ValidateRawProject(editor.Text ?? string.Empty, out string error, out int errorLine))
+            {
+                lastErrorLine = 0;
+                statusText.Text = "Project JSON is valid.";
+                statusText.Foreground = new SolidColorBrush(Color.Parse("#55B86A"));
+            }
+            else
+            {
+                lastErrorLine = errorLine;
+                statusText.Text = errorLine > 0
+                    ? $"{error}  Double-click this message or use Go to Line."
+                    : error;
+                statusText.Foreground = new SolidColorBrush(Color.Parse("#F75464"));
+                if (errorLine > 0)
+                {
+                    lineBox.Text = errorLine.ToString();
+                }
+            }
+        };
+
+        Button save = new() { Content = "Save", Classes = { "primary" } };
+        save.Click += async (_, _) => await SaveRawProjectAsync(editor, statusText);
+
+        return BuildEditorLayout(
+            "Raw Project JSON",
+            string.IsNullOrWhiteSpace(_session.ProjectPath) ? "Current project" : _session.ProjectPath!,
+            body,
+            false,
+            validate,
+            save);
+    }
+
+    private static bool FindNextRawMatch(TextEditor editor, TextBox searchBox, TextBlock statusText)
+    {
+        string query = searchBox.Text?.Trim() ?? string.Empty;
+        if (query.Length == 0)
+        {
+            statusText.Text = "Enter search text.";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
+            return false;
+        }
+
+        string text = editor.Text ?? string.Empty;
+        int start = editor.SelectionStart + editor.SelectionLength;
+        if (start >= text.Length)
+        {
+            start = 0;
+        }
+
+        int index = text.IndexOf(query, start, StringComparison.OrdinalIgnoreCase);
+        if (index < 0 && start > 0)
+        {
+            index = text.IndexOf(query, 0, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (index < 0)
+        {
+            statusText.Text = $"No match for '{query}'.";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#E0A956"));
+            return false;
+        }
+
+        editor.Select(index, query.Length);
+        editor.ScrollToLine(editor.Document.GetLineByOffset(index).LineNumber);
+        editor.Focus();
+        statusText.Text = $"Match found at offset {index}.";
+        statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
+        return true;
+    }
+
+    private static void GoToRawLine(TextEditor editor, int lineNumber, TextBlock statusText)
+    {
+        if (lineNumber < 1 || lineNumber > editor.Document.LineCount)
+        {
+            statusText.Text = $"Line {lineNumber} is outside the document (1-{editor.Document.LineCount}).";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#E0A956"));
+            return;
+        }
+
+        var line = editor.Document.GetLineByNumber(lineNumber);
+        editor.CaretOffset = line.Offset;
+        editor.ScrollToLine(lineNumber);
+        editor.Focus();
+        statusText.Text = $"Moved to line {lineNumber}.";
+        statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
+    }
+
+    private static bool ValidateRawProject(string jsonText, out string error) =>
+        ValidateRawProject(jsonText, out error, out _);
+
+    private static bool ValidateRawProject(string jsonText, out string error, out int errorLine)
+    {
+        errorLine = 0;
+        try
+        {
+            JToken token = JToken.Parse(jsonText);
+            if (token.Type != JTokenType.Object)
+            {
+                error = "The project JSON must be a JSON object.";
+                return false;
+            }
+
+            Project? project = JsonConvert.DeserializeObject<Project>(jsonText, Project.JsonSettings);
+            if (project == null)
+            {
+                error = "The project JSON could not be deserialized.";
+                return false;
+            }
+
+            error = string.Empty;
+            return true;
+        }
+        catch (JsonReaderException ex)
+        {
+            errorLine = ex.LineNumber > 0 && ex.LineNumber <= int.MaxValue ? (int)ex.LineNumber : 0;
+            error = $"Invalid project JSON: {ex.Message}";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = $"Invalid project JSON: {ex.Message}";
+            return false;
+        }
+    }
+
+    private async Task SaveRawProjectAsync(TextEditor editor, TextBlock statusText)
+    {
+        if (_session.Project == null || _session.ProjectPath == null)
+        {
+            statusText.Text = "No project is open.";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#F75464"));
+            return;
+        }
+
+        string text = editor.Text ?? string.Empty;
+        if (!ValidateRawProject(text, out string error))
+        {
+            statusText.Text = error;
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#F75464"));
+            return;
+        }
+
+        string path = _session.ProjectPath;
+        statusText.Text = "Saving raw project JSON...";
+        statusText.Foreground = new SolidColorBrush(Color.Parse("#9CA0A8"));
+        try
+        {
+            await File.WriteAllTextAsync(path, text);
+            await Task.Run(() => _session.Load(path));
+            CloseTabsExcept(RawEditorKey);
+            UpdateProjectHeader();
+            RefreshTree();
+            RefreshFlaggedList();
+            RenderVerification(_session.LastVerification);
+            statusText.Text = $"Saved and reloaded {path}.";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#55B86A"));
+            StatusText.Text = "Raw project saved and reloaded.";
+            AppendLog($"Saved raw project JSON: {path}");
+        }
+        catch (Exception ex)
+        {
+            statusText.Text = $"Save failed: {ex.Message}";
+            statusText.Foreground = new SolidColorBrush(Color.Parse("#F75464"));
+            AppendLog($"ERROR: {ex.Message}");
+            await MessageDialog.ShowAsync(this, ex.Message, "Save raw project failed", true);
+        }
+    }
+
+    private void CloseTabsExcept(object keepKey)
+    {
+        foreach (object key in _tabs.Keys.Where(key => !Equals(key, keepKey)).ToList())
+        {
+            CloseTab(key);
+        }
+    }
+
     private async Task OpenMethodTabAsync(MethodLookup lookup)
     {
         TextBox sourceBox = new()
@@ -861,6 +1182,43 @@ public partial class MainWindow : Window
                 ShowField(field);
                 break;
         }
+    }
+
+    private void ObjectTree_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(ObjectTree).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        if (e.Source is Control source && FindAncestorOrSelf<ToggleButton>(source) != null)
+        {
+            return;
+        }
+
+        TreeViewItem? item = FindAncestorOrSelf<TreeViewItem>(e.Source);
+        if (item == null || item.Items.Count == 0)
+        {
+            return;
+        }
+
+        item.IsExpanded = !item.IsExpanded;
+    }
+
+    private static T? FindAncestorOrSelf<T>(object? source) where T : Control
+    {
+        Control? control = source as Control;
+        while (control != null)
+        {
+            if (control is T match)
+            {
+                return match;
+            }
+
+            control = control.GetVisualParent() as Control;
+        }
+
+        return null;
     }
 
     private void FlaggedList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -1141,6 +1499,62 @@ public partial class MainWindow : Window
             };
             hookForm.Children.Add(LabeledControl("Remove count", removeCountBox));
             hookForm.Children.Add(LabeledControl("Argument override", argumentOverrideBox));
+            Button createIl = new() { Content = "Create IL from C#..." };
+            ToolTip.SetTip(createIl, "Compile C# for this method and replace the Instructions JSON with the generated IL");
+            createIl.Click += async (_, _) =>
+            {
+                errorText.Text = string.Empty;
+                if (_session.Loader == null || _session.Project == null)
+                {
+                    errorText.Text = "Open a project with a valid server folder before compiling C# to IL.";
+                    return;
+                }
+
+                string typeName = typeNameBox.Text?.Trim() ?? hook.TypeName;
+                MethodSignature? signature = selectedSignature;
+                if (signature == null)
+                {
+                    errorText.Text = "Select a target method signature before compiling C# to IL.";
+                    return;
+                }
+
+                Mono.Cecil.MethodDefinition? targetMethod = _session.Loader.GetMethod(hook.AssemblyName, typeName, signature);
+                if (targetMethod?.HasBody != true)
+                {
+                    errorText.Text = "The selected target method was not found or has no body.";
+                    return;
+                }
+
+                createIl.IsEnabled = false;
+                StatusText.Text = "Decompiling target method for C# to IL...";
+                try
+                {
+                    string source = await Decompiler.GetSourceCode(targetMethod);
+                    IReadOnlyList<Modify.InstructionData>? generated = await CreateIlWindow.ShowAsync(
+                        this,
+                        targetMethod,
+                        source,
+                        _session.EffectiveTargetDirectory);
+                    if (generated == null)
+                    {
+                        return;
+                    }
+
+                    instructionsBox.Text = JsonConvert.SerializeObject(generated, Formatting.Indented);
+                    InvalidatePreview();
+                    StatusText.Text = $"Generated {generated.Count} instruction(s) from C# for {hook.Name}.";
+                }
+                catch (Exception ex)
+                {
+                    errorText.Text = $"C# to IL failed: {ex.Message}";
+                    StatusText.Text = "C# to IL failed.";
+                }
+                finally
+                {
+                    createIl.IsEnabled = true;
+                }
+            };
+            hookForm.Children.Add(createIl);
             hookForm.Children.Add(LabeledControl("Instructions JSON", instructionsBox));
         }
         else if (hook is InitOxide initOxide)
@@ -2019,7 +2433,7 @@ public partial class MainWindow : Window
             : code;
     }
 
-    private TextEditor CreateCodeBox(string text, bool csharp = false, bool zeroBasedLines = false)
+    private TextEditor CreateCodeBox(string text, bool csharp = false, bool zeroBasedLines = false, bool json = false)
     {
         TextEditor editor = new()
         {
@@ -2052,12 +2466,13 @@ public partial class MainWindow : Window
             }
         }
 
-        if (csharp)
+        string? languageId = csharp ? "csharp" : json ? "json" : null;
+        if (languageId != null)
         {
             try
             {
                 TextMateInstallation installation = editor.InstallTextMate(TextMateRegistry);
-                installation.SetGrammar(TextMateRegistry.GetScopeByLanguageId("csharp"));
+                installation.SetGrammar(TextMateRegistry.GetScopeByLanguageId(languageId));
                 _textMateInstallations.Add(installation);
             }
             catch (Exception ex)
@@ -2170,6 +2585,12 @@ public partial class MainWindow : Window
                 {
                     Header = $"{group.Key} ({groupNodes.Count})",
                     Tag = category,
+                    Foreground = new SolidColorBrush(Color.Parse(
+                        manifest.Hooks.Any(h =>
+                            h.Flagged &&
+                            string.Equals(NormalizeHookCategory(h.HookCategory), group.Key, StringComparison.OrdinalIgnoreCase))
+                            ? "#E0A956"
+                            : "#CDD0D6")),
                     IsExpanded = query.Length > 0
                 };
                 AttachHookCategoryFlagMenu(categoryNode, category);
@@ -2246,6 +2667,8 @@ public partial class MainWindow : Window
         {
             Header = $"{name} ({nodes.Count})",
             Tag = category,
+            Foreground = new SolidColorBrush(Color.Parse(
+                CategoryHasFlaggedItems(name, manifest) ? "#E0A956" : "#CDD0D6")),
             IsExpanded = true
         };
         AttachCategoryFlagMenu(categoryNode, category);
@@ -2257,6 +2680,15 @@ public partial class MainWindow : Window
 
         manifestNode.Items.Add(categoryNode);
     }
+
+    private static bool CategoryHasFlaggedItems(string name, Manifest manifest) =>
+        name switch
+        {
+            "Hooks" => manifest.Hooks.Any(h => h.Flagged),
+            "Modifiers" => manifest.Modifiers.Any(m => m.Flagged),
+            "Fields" => manifest.Fields.Any(f => f.Flagged),
+            _ => false
+        };
 
     private void AttachFlagMenu(TreeViewItem node, object target)
     {
